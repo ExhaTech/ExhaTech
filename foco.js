@@ -21,6 +21,39 @@
 
   var MAX_CONDOMINIOS = 11;
 
+  /** Frecuencia periódica: '' | weekly | monthly. */
+  function normalizeFrequency(raw) {
+    var s = String(raw || '').trim().toLowerCase();
+    if (s === 'weekly' || s === 'monthly') return s;
+    return '';
+  }
+
+  function frequencyLabel(freq) {
+    if (freq === 'weekly') return 'Semanal';
+    if (freq === 'monthly') return 'Mensual';
+    return '';
+  }
+
+  function frequencySelectHtml(itemId, current, canEdit) {
+    var freq = normalizeFrequency(current);
+    if (!canEdit) {
+      var label = frequencyLabel(freq);
+      return label
+        ? '<p class="k-card__freq k-card__freq--frozen">' + escapeHtml(label) + '</p>'
+        : '';
+    }
+    return (
+      '<label class="k-card__freq-edit">Frecuencia ' +
+        '<select class="k-card__freq-input" data-freq-item="' +
+        escapeHtml(itemId) +
+        '">' +
+        '<option value=""' + (freq ? '' : ' selected') + '>Una vez</option>' +
+        '<option value="weekly"' + (freq === 'weekly' ? ' selected' : '') + '>Semanal</option>' +
+        '<option value="monthly"' + (freq === 'monthly' ? ' selected' : '') + '>Mensual</option>' +
+      '</select></label>'
+    );
+  }
+
   /** Paleta pastel (hasta 11 condominios). */
   var CONDO_COLOR_PRESETS = [
     '#a8dadc', '#ffc8dd', '#bde0fe', '#caffbf', '#ffd6a5',
@@ -628,6 +661,8 @@
         '</p>';
     }
 
+    var freqHtml = frequencySelectHtml(it.id, it.frequency, it.status !== 'hecho');
+
     var bodyPreview = it.body
       ? '<p class="k-card__body">' + escapeHtml(it.body.length > 140 ? it.body.slice(0, 140) + '…' : it.body) + '</p>'
       : '';
@@ -642,6 +677,7 @@
         actionHtml +
         waitHtml +
         dateHtml +
+        freqHtml +
         bodyPreview +
         '<div class="k-card__foot">' +
           '<button type="button" class="btn btn-outline btn-sm" data-edit-contacts="' + escapeHtml(it.id) + '">Contactos</button>' +
@@ -1320,7 +1356,7 @@
     if (!kanbanBoard) return;
     kanbanBoard.querySelectorAll('.k-card').forEach(function (card) {
       card.addEventListener('dragstart', function (e) {
-        if (e.target && e.target.closest && e.target.closest('.k-card__action-label, .k-card__foot, .k-card__date-edit, .k-card__date-input')) {
+        if (e.target && e.target.closest && e.target.closest('.k-card__action-label, .k-card__foot, .k-card__date-edit, .k-card__date-input, .k-card__freq-edit, .k-card__freq-input')) {
           e.preventDefault();
           return;
         }
@@ -1381,12 +1417,14 @@
       e.preventDefault();
       var title = document.getElementById('capTitle').value.trim();
       if (!title) return;
+      var capFreq = document.getElementById('capFrequency');
       focoApi('createItem', {
         title: title,
         body: document.getElementById('capBody').value,
         source: document.getElementById('capSource').value,
         condoId: document.getElementById('capCondo').value || null,
-        contactIds: readCheckedIds('capContacts', 'capContact')
+        contactIds: readCheckedIds('capContacts', 'capContact'),
+        frequency: capFreq ? normalizeFrequency(capFreq.value) || null : null
       })
         .then(function (res) {
           applyData(res.data);
@@ -1497,6 +1535,20 @@
         })
         .catch(function (err) {
           showApiError(err.message || 'No se pudo actualizar la fecha');
+          loadData();
+        });
+      return;
+    }
+    var freqItemId = t.getAttribute('data-freq-item');
+    if (freqItemId) {
+      var freqVal = normalizeFrequency(t.value) || null;
+      focoApi('updateItem', { id: freqItemId, frequency: freqVal })
+        .then(function (res) {
+          applyData(res.data);
+          showApiError('');
+        })
+        .catch(function (err) {
+          showApiError(err.message || 'No se pudo actualizar la frecuencia');
           loadData();
         });
       return;

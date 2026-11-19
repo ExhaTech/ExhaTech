@@ -6,7 +6,7 @@
   <!-- Yurguen: Bitácora — no indexar -->
   <meta name="robots" content="noindex, nofollow" />
   <title>Exha — Bitácora</title>
-  <link rel="stylesheet" href="/bitacora.css?v=18" />
+  <link rel="stylesheet" href="/bitacora.css?v=19" />
 </head>
 <body>
   <section class="foco-login" id="focoLogin">
@@ -66,6 +66,15 @@
                 <option value="">— Sin condominio —</option>
               </select>
             </div>
+          </div>
+          <div class="field">
+            <label for="capFrequency">Frecuencia <span class="field-optional">(opcional)</span></label>
+            <select id="capFrequency">
+              <option value="">Una vez</option>
+              <option value="weekly">Semanal</option>
+              <option value="monthly">Mensual</option>
+            </select>
+            <p class="panel-hint" style="margin:6px 0 0">Si es semanal/mensual, al marcarla Hecho se crea la siguiente con la fecha +7 días o +1 mes.</p>
           </div>
           <div class="field">
             <label>Contactos</label>
@@ -251,6 +260,6 @@
     </div>
   </div>
 
-  <script src="/bitacora.js?v=18"></script>
+  <script src="/bitacora.js?v=19"></script>
 </body>
 </html>

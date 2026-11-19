@@ -673,6 +673,31 @@ body {
   color: var(--ink);
   max-width: 11rem;
 }
+.k-card__freq,
+.k-card__freq-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.k-card__freq--frozen {
+  color: var(--muted);
+  font-style: italic;
+}
+.k-card__freq-input {
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 2px 6px;
+  border: 1px solid rgba(25, 114, 120, 0.28);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  max-width: 9rem;
+}
 .field-optional {
   font-weight: 400;
   color: var(--muted);

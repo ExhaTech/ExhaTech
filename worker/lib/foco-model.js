@@ -49,6 +49,92 @@ function todayIsoDate() {
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 }
 
+/** Frecuencia de tarea periódica: null | weekly | monthly. */
+function normalizeFrequency(raw) {
+  const s = String(raw || '')
+    .trim()
+    .toLowerCase();
+  if (s === 'weekly' || s === 'monthly') return s;
+  return null;
+}
+
+/** Suma días a YYYY-MM-DD (UTC calendario). */
+function addDaysIso(iso, days) {
+  const parts = String(iso || '')
+    .slice(0, 10)
+    .split('-')
+    .map(Number);
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  dt.setUTCDate(dt.getUTCDate() + (Number(days) || 0));
+  return dt.getUTCFullYear() + '-' + pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate());
+}
+
+/** Suma meses a YYYY-MM-DD; si el día no existe, usa el último del mes. */
+function addMonthsIso(iso, months) {
+  const parts = String(iso || '')
+    .slice(0, 10)
+    .split('-')
+    .map(Number);
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+  const y = parts[0];
+  const m = parts[1];
+  const d = parts[2];
+  const target = new Date(Date.UTC(y, m - 1 + (Number(months) || 0), 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  const day = Math.min(d, lastDay);
+  return (
+    target.getUTCFullYear() +
+    '-' +
+    pad2(target.getUTCMonth() + 1) +
+    '-' +
+    pad2(day)
+  );
+}
+
+/** Próxima fecha según frecuencia, anclada al dueDate de la corrida. */
+function nextDueDate(fromIso, frequency) {
+  const freq = normalizeFrequency(frequency);
+  const base = String(fromIso || '').slice(0, 10);
+  if (!freq || !/^\d{4}-\d{2}-\d{2}$/.test(base)) return null;
+  if (freq === 'weekly') return addDaysIso(base, 7);
+  if (freq === 'monthly') return addMonthsIso(base, 1);
+  return null;
+}
+
+/**
+ * Al completar una periódica: clona título/meta/frecuencia con dueDate siguiente.
+ * Status Después (o Hoy si la fecha es hoy). Acciones copiadas en pendiente.
+ */
+function spawnRecurringFrom(data, item, baseDue) {
+  const freq = normalizeFrequency(item.frequency);
+  if (!freq) return null;
+  const base = String(baseDue || todayIsoDate()).slice(0, 10);
+  const next = nextDueDate(base, freq);
+  if (!next) return null;
+  const today = todayIsoDate();
+  const spawned = {
+    id: uid('item'),
+    source: item.source,
+    title: item.title,
+    body: item.body || '',
+    condoId: item.condoId || null,
+    contactIds: Array.isArray(item.contactIds) ? item.contactIds.slice() : [],
+    status: next === today ? 'hoy' : 'despues',
+    nextActions: normalizeNextActions(
+      (item.nextActions || []).map((a) => (a && a.text ? a.text : '')).filter(Boolean)
+    ),
+    waitFors: [],
+    dueDate: next,
+    frequency: freq,
+    doneAt: null,
+    createdAt: nowIso(),
+    updatedAt: nowIso(),
+  };
+  data.items.unshift(spawned);
+  return spawned;
+}
+
 /** Color de condominio: #RRGGBB o null. */
 function normalizeCondoColor(raw) {
   const s = String(raw || '').trim();
@@ -364,6 +450,7 @@ export function normalizeData(raw) {
       nextActions: normalizeNextActions(it.nextActions, it.nextAction),
       waitFors: normalizeWaitFors(it.waitFors, it.waitFor),
       dueDate: it.dueDate ? String(it.dueDate).slice(0, 10) : null,
+      frequency: normalizeFrequency(it.frequency),
       doneAt: it.doneAt || null,
       createdAt: it.createdAt || nowIso(),
       updatedAt: it.updatedAt || it.createdAt || nowIso(),
@@ -791,6 +878,7 @@ export function createItemData(data, payload) {
     nextActions: normalizeNextActions(payload.nextActions, payload.nextAction),
     waitFors: normalizeWaitFors(payload.waitFors, payload.waitFor),
     dueDate: payload.dueDate ? String(payload.dueDate).slice(0, 10) : null,
+    frequency: normalizeFrequency(payload.frequency),
     doneAt: null,
     createdAt: nowIso(),
     updatedAt: nowIso(),
@@ -825,6 +913,9 @@ export function updateItemData(data, payload) {
       }
     }
   }
+  if (payload.frequency !== undefined && item.status !== 'hecho') {
+    item.frequency = normalizeFrequency(payload.frequency);
+  }
   if (payload.condoId !== undefined) {
     const condoId = payload.condoId || null;
     if (condoId && !data.condominios.some((c) => c.id === condoId)) {
@@ -843,6 +934,7 @@ export function updateItemData(data, payload) {
  * Siguientes acciones: opcionales.
  * Después exige dueDate; si es hoy → Hoy.
  * Hecho: congela dueDate = día del cierre y setea doneAt.
+ * Si frequency weekly/monthly: spawnea la siguiente con dueDate + intervalo.
  */
 export function moveItemData(data, payload) {
   const id = String(payload.id || '');
@@ -851,6 +943,8 @@ export function moveItemData(data, payload) {
 
   let status = normalizeStatus(payload.status);
   const prevStatus = item.status;
+  // Guardar dueDate de esta corrida antes de congelar en Hecho (ancla de la próxima).
+  const prevDue = item.dueDate ? String(item.dueDate).slice(0, 10) : null;
   applyNextActionsFromPayload(item, payload);
   if (status === 'esperando') {
     applyWaitForsFromPayload(item, payload);
@@ -879,16 +973,21 @@ export function moveItemData(data, payload) {
     item.waitFors = [];
   }
 
+  let spawned = null;
   if (status === 'hecho') {
+    const baseForNext = prevDue || todayIsoDate();
     item.doneAt = nowIso();
     item.dueDate = todayIsoDate();
+    if (prevStatus !== 'hecho') {
+      spawned = spawnRecurringFrom(data, item, baseForNext);
+    }
   } else if (prevStatus === 'hecho' && status !== 'hecho') {
     item.doneAt = null;
   }
 
   item.status = status;
   item.updatedAt = nowIso();
-  return { item, clearedWait };
+  return { item, clearedWait, spawned };
 }
 
 /** list: nextActions | waitFors */
