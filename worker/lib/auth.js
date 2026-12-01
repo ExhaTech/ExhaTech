@@ -71,6 +71,8 @@ function baseUserSelect() {
       module_contabilidad AS moduleContabilidad,
       module_bitacora AS moduleBitacora,
       module_inventario AS moduleInventario,
+      email,
+      phone,
       created_at AS createdAt,
       updated_at AS updatedAt
     FROM users
@@ -124,6 +126,27 @@ export async function findUserByUsername(env, username) {
   return mapUserRow(row);
 }
 
+export async function findUserByEmail(env, email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  if (!normalized) return null;
+  const row = await env.DB.prepare(`
+    ${baseUserSelect()}
+    WHERE email = ?
+    LIMIT 1
+  `).bind(normalized).first();
+  return mapUserRow(row);
+}
+
+/** Login: usuario o correo. */
+export async function findUserByLogin(env, login) {
+  const raw = String(login || '').trim().toLowerCase();
+  if (!raw) return null;
+  const byUser = await findUserByUsername(env, raw);
+  if (byUser) return byUser;
+  if (raw.includes('@')) return findUserByEmail(env, raw);
+  return null;
+}
+
 export async function findUserById(env, id) {
   if (!id) return null;
   const row = await env.DB.prepare(`
@@ -152,8 +175,9 @@ export async function createUser(env, input) {
       id, username, display_name, role, active,
       password_salt, password_hash, billing_day_start,
       module_contabilidad, module_bitacora, module_inventario,
+      email, phone,
       created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).bind(
     input.id,
     input.username,
@@ -166,6 +190,8 @@ export async function createUser(env, input) {
     modules.contabilidad ? 1 : 0,
     modules.bitacora ? 1 : 0,
     modules.inventario ? 1 : 0,
+    String(input.email || ''),
+    String(input.phone || ''),
     input.createdAt || now,
     now
   ).run();
@@ -179,6 +205,14 @@ export async function updateUser(env, id, changes) {
   if (changes.displayName != null) {
     sets.push('display_name = ?');
     values.push(String(changes.displayName));
+  }
+  if (changes.email != null) {
+    sets.push('email = ?');
+    values.push(String(changes.email));
+  }
+  if (changes.phone != null) {
+    sets.push('phone = ?');
+    values.push(String(changes.phone));
   }
   if (changes.role != null) {
     sets.push('role = ?');
@@ -275,6 +309,8 @@ export async function getAuth(request, env) {
       u.module_contabilidad AS moduleContabilidad,
       u.module_bitacora AS moduleBitacora,
       u.module_inventario AS moduleInventario,
+      u.email,
+      u.phone,
       u.created_at AS createdAt,
       u.updated_at AS updatedAt
     FROM sessions s

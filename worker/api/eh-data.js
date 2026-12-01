@@ -3,7 +3,9 @@ import {
   createSession,
   createUser,
   deleteUserById,
+  findUserByEmail,
   findUserById,
+  findUserByLogin,
   findUserByUsername,
   listUsers,
   maybeSeedAdmin,
@@ -14,7 +16,14 @@ import {
   updateUser,
 } from '../lib/auth.js';
 import { loadBudget, saveBudget } from '../lib/budget-io.js';
-import { hashPassword, uid, verifyPassword } from '../lib/passwords.js';
+import {
+  hashPassword,
+  isValidEmail,
+  normalizeEmail,
+  normalizePhone,
+  uid,
+  verifyPassword,
+} from '../lib/passwords.js';
 import * as budgetStore from '../lib/budget-store.js';
 
 function billingDayStartOf(value) {
@@ -31,7 +40,7 @@ export async function handleEhData(request, env, body) {
 
   if (action === 'auth') {
     await maybeSeedAdmin(env);
-    const user = await findUserByUsername(env, body.username || body.email || '');
+    const user = await findUserByLogin(env, body.username || body.email || '');
     if (!user || user.active === false) {
       return json({ ok: false, error: 'Credenciales inválidas' }, 200);
     }
@@ -109,19 +118,32 @@ export async function handleEhData(request, env, body) {
     const username = String(body.username || '').trim().toLowerCase();
     const password = String(body.password || '');
     const displayName = String(body.displayName || username).trim();
+    const email = normalizeEmail(body.email);
+    const phone = normalizePhone(body.phone);
     const role = body.role === 'admin' ? 'admin' : 'user';
     const billingDayStart = billingDayStartOf(body.billingDayStart);
     if (!username || password.length < 6) {
       return json({ error: 'Usuario y contraseña (mín. 6) obligatorios' }, 400);
     }
+    if (role !== 'admin' && !isValidEmail(email)) {
+      return json({ error: 'Correo válido obligatorio' }, 400);
+    }
+    if (email && !isValidEmail(email)) {
+      return json({ error: 'Correo inválido' }, 400);
+    }
     if (await findUserByUsername(env, username)) {
       return json({ error: 'Ese usuario ya existe' }, 400);
+    }
+    if (email && await findUserByEmail(env, email)) {
+      return json({ error: 'Ese correo ya está en uso' }, 400);
     }
     const cred = hashPassword(password);
     const user = await createUser(env, {
       id: uid(),
       username,
       displayName,
+      email,
+      phone,
       role,
       active: true,
       billingDayStart,
@@ -144,6 +166,22 @@ export async function handleEhData(request, env, body) {
     const changes = {};
     if (body.displayName != null) {
       changes.displayName = String(body.displayName).trim() || target.username;
+    }
+    if (body.email != null) {
+      const email = normalizeEmail(body.email);
+      if (email && !isValidEmail(email)) {
+        return json({ error: 'Correo inválido' }, 400);
+      }
+      if (email) {
+        const other = await findUserByEmail(env, email);
+        if (other && other.id !== target.id) {
+          return json({ error: 'Ese correo ya está en uso' }, 400);
+        }
+      }
+      changes.email = email;
+    }
+    if (body.phone != null) {
+      changes.phone = normalizePhone(body.phone);
     }
     if (body.active != null) {
       if (target.id === auth.ctx.user.id && body.active === false) {
@@ -233,6 +271,22 @@ export async function handleEhData(request, env, body) {
 
     if (body.displayName != null) {
       changes.displayName = String(body.displayName).trim() || auth.ctx.user.username;
+    }
+    if (body.phone != null) {
+      changes.phone = normalizePhone(body.phone);
+    }
+    if (body.email != null) {
+      const email = normalizeEmail(body.email);
+      if (email && !isValidEmail(email)) {
+        return json({ error: 'Correo inválido' }, 400);
+      }
+      if (email) {
+        const other = await findUserByEmail(env, email);
+        if (other && other.id !== auth.ctx.user.id) {
+          return json({ error: 'Ese correo ya está en uso' }, 400);
+        }
+      }
+      changes.email = email;
     }
 
     const updatedUser = await updateUser(env, auth.ctx.user.id, changes);

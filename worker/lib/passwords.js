@@ -32,6 +32,18 @@ export function uid() {
   return 'u_' + Date.now().toString(36) + '_' + crypto.randomBytes(4).toString('hex');
 }
 
+export function normalizeEmail(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+
+export function normalizePhone(raw) {
+  return String(raw || '').trim();
+}
+
+export function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ''));
+}
+
 /**
  * Admin no opera módulos.
  * User: Contabilidad/Bitácora ON por defecto; Inventario opt-in.
