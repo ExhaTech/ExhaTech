@@ -6,7 +6,7 @@
   <!-- Yurguen: Bitácora — no indexar -->
   <meta name="robots" content="noindex, nofollow" />
   <title>Exha — Bitácora</title>
-  <link rel="stylesheet" href="/bitacora.css?v=20" />
+  <link rel="stylesheet" href="/bitacora.css?v=25" />
 </head>
 <body>
   <section class="foco-login" id="focoLogin">
@@ -27,6 +27,10 @@
         <h1>Bitácora — <span id="userLabel"></span></h1>
       </div>
       <div class="foco-top-actions">
+        <button type="button" class="foco-bell" id="reminderBell" hidden title="Tareas por resolver" aria-label="Tareas por resolver">
+          <span class="foco-bell__icon" aria-hidden="true">🔔</span>
+          <span class="foco-bell__count" id="reminderBellCount">0</span>
+        </button>
         <span class="foco-badge" id="overdueBadge" title="Tareas atrasadas">0 atrasadas</span>
         <a class="btn btn-ghost btn-sm" href="/">← Sistemas</a>
         <button type="button" class="btn btn-ghost btn-sm" id="btnLogout">Salir</button>
@@ -41,17 +45,21 @@
 
     <main class="foco-main foco-main--wide">
       <p class="foco-msg error" id="apiError" hidden></p>
-      <div class="ad-slot" data-ad-slot="foco-top" aria-label="Espacio para anuncios" hidden>
-        <span class="ad-slot__label">Anuncio</span>
-        <span class="ad-slot__hint">Slot Bitácora · superior (AdSense)</span>
+      <div class="reminder-banner" id="reminderBanner" hidden></div>
+      <div class="undo-toast" id="undoToast" hidden>
+        <span id="undoToastText">Tarea marcada hecha</span>
+        <button type="button" class="btn btn-outline btn-sm" id="btnUndoDone">Deshacer</button>
       </div>
 
       <section class="foco-panel active" id="panel-tablero">
         <div class="panel-head">
           <h2>Tareas</h2>
-          <button type="button" class="btn btn-primary btn-sm" id="btnNewTask">+ Tarea</button>
+          <div class="panel-head-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="btnPasteWa">Pegar WhatsApp</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btnNewTask">+ Tarea</button>
+          </div>
         </div>
-        <p class="panel-hint">Atrasadas primero. Un toque en Hecha y listo.</p>
+        <p class="panel-hint">Atrasadas primero. Un toque en Hecha y listo. Las Hechas se borran a los 90 días.</p>
         <div class="board-filters" id="boardFilters">
           <input type="search" id="filterQ" placeholder="Buscar título o nota…" autocomplete="off" />
           <select id="filterCondo" aria-label="Filtrar por condominio">
@@ -67,21 +75,21 @@
             </header>
             <div class="task-list" id="listLate"></div>
           </section>
-          <section class="task-group task-group--today" aria-labelledby="todayTitle">
-            <header class="task-group__head">
+          <details class="task-group task-group--today task-group--fold" id="todayGroup" open>
+            <summary class="task-group__head">
               <h3 id="todayTitle">Hoy</h3>
               <span class="task-group__count" data-count="today">0</span>
-            </header>
+            </summary>
             <div class="task-list" id="listToday"></div>
-          </section>
-          <section class="task-group" aria-labelledby="pendingTitle">
-            <header class="task-group__head">
+          </details>
+          <details class="task-group task-group--fold" id="pendingGroup" open>
+            <summary class="task-group__head">
               <h3 id="pendingTitle">Pendientes</h3>
               <span class="task-group__count" data-count="pending">0</span>
-            </header>
+            </summary>
             <div class="task-list" id="listPending"></div>
-          </section>
-          <details class="task-group task-group--done" id="doneGroup">
+          </details>
+          <details class="task-group task-group--done task-group--fold" id="doneGroup">
             <summary class="task-group__head">
               <h3>Hechas</h3>
               <span class="task-group__count" data-count="done">0</span>
@@ -96,10 +104,10 @@
           <h2>Caja</h2>
           <button type="button" class="btn btn-primary btn-sm" id="btnNewCajaMov">+ Pago</button>
         </div>
-        <p class="panel-hint">Anotá lo que pagaste para que el condominio te lo reembolse. El condominio es obligatorio.</p>
+        <p class="panel-hint">Anotá lo que pagaste para que el condominio te lo reembolse. El pendiente no se borra. Lo ya reembolsado caduca a los 90 días.</p>
         <div class="caja-summary" id="cajaSummary">
           <div class="caja-saldo caja-saldo--out">
-            <span class="caja-saldo__label">Total a reembolsar (filtro)</span>
+            <span class="caja-saldo__label">Pendiente de reembolso (filtro)</span>
             <strong id="cajaEgresos">₡0</strong>
           </div>
         </div>
@@ -112,6 +120,11 @@
           </label>
           <select id="cajaFilterCondo" aria-label="Filtrar por condominio">
             <option value="">Todos los condominios</option>
+          </select>
+          <select id="cajaFilterEstado" aria-label="Filtrar por reembolso">
+            <option value="pendiente">Pendientes de reembolso</option>
+            <option value="reembolsado">Ya reembolsados</option>
+            <option value="">Todos</option>
           </select>
           <button type="button" class="btn btn-outline btn-sm" id="cajaFilterClear">Limpiar filtros</button>
           <button type="button" class="btn btn-primary btn-sm" id="btnCajaExport">Exportar CSV</button>
@@ -147,10 +160,6 @@
         </div>
       </section>
 
-      <div class="ad-slot ad-slot--footer" data-ad-slot="foco-bottom" aria-label="Espacio para anuncios" hidden>
-        <span class="ad-slot__label">Anuncio</span>
-        <span class="ad-slot__hint">Slot Bitácora · pie (AdSense)</span>
-      </div>
     </main>
 
     <footer class="site-footer">
@@ -179,6 +188,6 @@
 
   <button type="button" class="fab-task" id="fabNewTask" hidden>+ Tarea</button>
 
-  <script src="/bitacora.js?v=20"></script>
+  <script src="/bitacora.js?v=23"></script>
 </body>
 </html>

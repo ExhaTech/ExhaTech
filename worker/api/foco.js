@@ -2,7 +2,7 @@ import { json } from '../lib/http.js';
 import { requireAuth } from '../lib/auth.js';
 import * as focoStore from '../lib/foco-store.js';
 
-const CLIENT_ERROR_RE = /obligatorio|encontrado|siguiente acción|Esperando|Después|fecha|existe|origen|rol|cuenta|forma|caja|monto|Máximo|Debe quedar|Catálogo|Dirección|inválid/i;
+const CLIENT_ERROR_RE = /obligatorio|encontrado|siguiente acción|Esperando|Después|fecha|existe|origen|rol|cuenta|forma|caja|monto|Máximo|Debe quedar|Catálogo|Dirección|inválid|comprobante|reembolso|Formato|vacío|máximo/i;
 
 async function requireFocoAuth(request, env) {
   const auth = await requireAuth(request, env);
@@ -115,6 +115,20 @@ export async function handleFoco(request, env, body) {
       }, 200);
     }
 
+    if (action === 'setCajaReembolso') {
+      const auth = await requireFocoAuth(request, env);
+      if (auth.response) return auth.response;
+      if (!body.id) {
+        return json({ error: 'Id de movimiento obligatorio' }, 400);
+      }
+      const movimiento = await focoStore.setCajaReembolso(env, auth.user.id, body);
+      return json({
+        ok: true,
+        movimiento,
+        data: await focoStore.getSnapshot(env, auth.user.id),
+      }, 200);
+    }
+
     if (action === 'deleteCajaMov') {
       const auth = await requireFocoAuth(request, env);
       if (auth.response) return auth.response;
@@ -192,6 +206,7 @@ export async function handleFoco(request, env, body) {
         ok: true,
         item: moved.item,
         clearedWait: moved.clearedWait || null,
+        spawned: moved.spawned || null,
         data: await focoStore.getSnapshot(env, auth.user.id),
       }, 200);
     }

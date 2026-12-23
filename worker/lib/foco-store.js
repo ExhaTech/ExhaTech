@@ -17,11 +17,12 @@ import {
   deleteOrigenData,
   deleteRoleData,
   emptyData,
-  HECHO_KEEP_DAYS,
+  RETENTION_DAYS,
   moveCatalogData,
   moveItemData,
   normalizeData,
   saveCajaMovData,
+  setCajaReembolsoData,
   saveCondoData,
   saveContactData,
   saveFormaPagoData,
@@ -59,6 +60,31 @@ export async function wipeAllToDefaults(env) {
   return total;
 }
 
+/** Limpia comprobantes viejos en R2 si quedaron de una versión anterior. */
+async function purgeOrphanReceipts(env, userId, data) {
+  if (!env.DATA) return;
+  const keep = new Set((data.cajaMovimientos || []).map((m) => String(m.id)));
+  const prefix = 'foco-receipts/' + String(userId) + '/';
+  let cursor;
+  try {
+    do {
+      const listed = await env.DATA.list({ prefix, cursor });
+      for (const object of listed.objects || []) {
+        const id = String(object.key || '').slice(prefix.length);
+        if (!id || keep.has(id)) continue;
+        try {
+          await env.DATA.delete(object.key);
+        } catch {
+          /* ignore */
+        }
+      }
+      cursor = listed.truncated ? listed.cursor : undefined;
+    } while (cursor);
+  } catch (e) {
+    console.error('foco purge receipts:', e && e.message ? e.message : e);
+  }
+}
+
 export async function getSnapshot(env, userId) {
   const data = await loadFoco(env, userId);
   // Aplicar reglas; si hay que persistir y falla la llave/R2, igual devolvemos el snapshot.
@@ -69,6 +95,7 @@ export async function getSnapshot(env, userId) {
       console.error('foco getSnapshot save:', e && e.message ? e.message : e);
     }
   }
+  await purgeOrphanReceipts(env, userId, data);
   return data;
 }
 
@@ -126,10 +153,18 @@ export async function saveCajaMov(env, userId, payload) {
   return saveAndReturn(env, userId, data, movimiento);
 }
 
+export async function setCajaReembolso(env, userId, payload) {
+  const data = await loadFoco(env, userId);
+  const movimiento = setCajaReembolsoData(data, payload);
+  return saveAndReturn(env, userId, data, movimiento);
+}
+
 export async function deleteCajaMov(env, userId, movId) {
   const data = await loadFoco(env, userId);
   const result = deleteCajaMovData(data, movId);
-  return saveAndReturn(env, userId, data, result);
+  await saveFoco(env, userId, data);
+  await purgeOrphanReceipts(env, userId, data);
+  return result;
 }
 
 export async function saveContact(env, userId, payload) {
@@ -183,7 +218,7 @@ export async function deleteItem(env, userId, itemId) {
 
 export {
   STATUSES,
-  HECHO_KEEP_DAYS,
+  RETENTION_DAYS,
   DEFAULT_ORIGENES,
   DEFAULT_ROLES,
   DEFAULT_FORMAS_PAGO,

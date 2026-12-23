@@ -4,7 +4,7 @@
  */
 import crypto from 'node:crypto';
 
-export const HECHO_KEEP_DAYS = 30;
+export const RETENTION_DAYS = 90;
 
 export const STATUSES = ['inbox', 'hoy', 'esperando', 'despues', 'hecho'];
 
@@ -51,9 +51,9 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+/** Fecha civil en Costa Rica (UTC-6, sin horario de verano). */
 function todayIsoDate() {
-  const d = new Date();
-  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
 }
 
 /** Frecuencia de tarea periódica: null | weekly | monthly. */
@@ -117,9 +117,16 @@ function spawnRecurringFrom(data, item, baseDue) {
   const freq = normalizeFrequency(item.frequency);
   if (!freq) return null;
   const base = String(baseDue || todayIsoDate()).slice(0, 10);
-  const next = nextDueDate(base, freq);
+  let next = nextDueDate(base, freq);
   if (!next) return null;
   const today = todayIsoDate();
+  // Si se cerró tarde, avanzar hasta una fecha de hoy o futura (no nacer atrasada).
+  let guard = 0;
+  while (next < today && guard < 120) {
+    next = nextDueDate(next, freq);
+    guard += 1;
+  }
+  if (!next) return null;
   const spawned = {
     id: uid('item'),
     source: item.source,
@@ -310,6 +317,8 @@ function normalizeCajaMovimientos(raw, data) {
         formaPagoId,
         condoId,
         concepto: String(m.concepto || '').trim(),
+        reembolsado: !!m.reembolsado,
+        reembolsadoAt: m.reembolsado ? (m.reembolsadoAt || m.updatedAt || nowIso()) : null,
         createdAt: m.createdAt || nowIso(),
         updatedAt: m.updatedAt || m.createdAt || nowIso(),
       };
@@ -468,8 +477,17 @@ export function normalizeData(raw) {
   return data;
 }
 
+/** Fecha civil CR a partir de un ISO. */
+function crDateFromIso(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+  return d.toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
+}
+
 /**
- * Al abrir: Después con fecha = hoy → Hoy; Hecho > 30 días se borra.
+ * Al abrir: fecha límite de hoy o pasada pasa a Hoy.
+ * Hechas y Caja reembolsada caducan a los 90 días. Caja pendiente no caduca.
  */
 export function applyBoardRules(data) {
   const today = todayIsoDate();
@@ -488,17 +506,24 @@ export function applyBoardRules(data) {
     }
   });
 
-  const cutoff = new Date();
-  cutoff.setUTCDate(cutoff.getUTCDate() - HECHO_KEEP_DAYS);
-  const cutoffIso = cutoff.toISOString();
-  const before = data.items.length;
+  const cutoff = addDaysIso(today, -RETENTION_DAYS);
+  const beforeItems = data.items.length;
   data.items = data.items.filter((it) => {
     if (it.status !== 'hecho') return true;
-    const stamp = it.doneAt || it.updatedAt;
-    if (!stamp) return false;
-    return String(stamp) >= cutoffIso;
+    const done = crDateFromIso(it.doneAt || it.updatedAt || '');
+    if (!done || !cutoff) return true;
+    return done >= cutoff;
   });
-  if (data.items.length !== before) changed = true;
+  if (data.items.length !== beforeItems) changed = true;
+
+  const beforeCaja = data.cajaMovimientos.length;
+  data.cajaMovimientos = data.cajaMovimientos.filter((m) => {
+    if (!m.reembolsado) return true;
+    const paid = crDateFromIso(m.reembolsadoAt || m.updatedAt || '');
+    if (!paid || !cutoff) return true;
+    return paid >= cutoff;
+  });
+  if (data.cajaMovimientos.length !== beforeCaja) changed = true;
 
   return changed;
 }
@@ -638,6 +663,8 @@ export function saveCajaMovData(data, payload) {
       formaPagoId,
       condoId,
       concepto,
+      reembolsado: !!payload.reembolsado,
+      reembolsadoAt: payload.reembolsado ? nowIso() : null,
       createdAt: nowIso(),
       updatedAt: nowIso(),
     };
@@ -649,9 +676,24 @@ export function saveCajaMovData(data, payload) {
     mov.formaPagoId = formaPagoId;
     if (payload.condoId !== undefined) mov.condoId = condoId;
     if (payload.concepto != null) mov.concepto = concepto;
+    if (payload.reembolsado !== undefined) {
+      mov.reembolsado = !!payload.reembolsado;
+      mov.reembolsadoAt = mov.reembolsado ? nowIso() : null;
+    }
     delete mov.cuentaId;
     mov.updatedAt = nowIso();
   }
+  return mov;
+}
+
+/** Marca si el condominio ya reembolsó el pago. */
+export function setCajaReembolsoData(data, payload) {
+  const id = String(payload.id || '');
+  const mov = data.cajaMovimientos.find((m) => m.id === id);
+  if (!mov) throw new Error('Movimiento no encontrado');
+  mov.reembolsado = payload.reembolsado !== undefined ? !!payload.reembolsado : !mov.reembolsado;
+  mov.reembolsadoAt = mov.reembolsado ? nowIso() : null;
+  mov.updatedAt = nowIso();
   return mov;
 }
 

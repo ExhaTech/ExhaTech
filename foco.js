@@ -77,7 +77,10 @@
     pendingMove: null,
     dragItemId: null,
     filters: { q: '', source: '', condoId: '' },
-    cajaFilters: { desde: '', hasta: '', formaPagoId: '', condoId: '' },
+    cajaFilters: { desde: '', hasta: '', formaPagoId: '', condoId: '', estado: 'pendiente' },
+    lastDoneId: null,
+    lastSpawnedId: null,
+    undoTimer: null,
     showCondoColors: true
   };
 
@@ -183,10 +186,15 @@
   }
 
   function todayIsoDate() {
-    var d = new Date();
-    var m = String(d.getMonth() + 1).padStart(2, '0');
-    var day = String(d.getDate()).padStart(2, '0');
-    return d.getFullYear() + '-' + m + '-' + day;
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
+  }
+
+  /** Fecha civil CR a partir de un ISO (doneAt, etc.). */
+  function crDateFromIso(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso).slice(0, 10);
+    return d.toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
   }
 
   function formatDateLabel(iso) {
@@ -252,11 +260,11 @@
 
   function addDaysLocal(iso, days) {
     var p = String(iso || todayIsoDate()).slice(0, 10).split('-').map(Number);
-    var d = new Date(p[0], p[1] - 1, p[2]);
-    d.setDate(d.getDate() + (Number(days) || 0));
-    var m = String(d.getMonth() + 1).padStart(2, '0');
-    var day = String(d.getDate()).padStart(2, '0');
-    return d.getFullYear() + '-' + m + '-' + day;
+    var utc = Date.UTC(p[0], p[1] - 1, p[2] + (Number(days) || 0));
+    var d = new Date(utc);
+    var m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    var day = String(d.getUTCDate()).padStart(2, '0');
+    return d.getUTCFullYear() + '-' + m + '-' + day;
   }
 
   function renderChecklist(items, opts) {
@@ -374,9 +382,6 @@
     if (shell) shell.classList.add('active');
     var label = document.getElementById('userLabel');
     if (label) label.textContent = (state.user && (state.user.displayName || state.user.username)) || '';
-    document.querySelectorAll('.ad-slot').forEach(function (slot) {
-      slot.hidden = false;
-    });
   }
 
   function applyData(data) {
@@ -620,6 +625,52 @@
       el.textContent = n + (n === 1 ? ' atrasada' : ' atrasadas');
       el.classList.toggle('foco-badge--alert', n > 0);
     }
+    renderReminderBell();
+  }
+
+  /** Cola de insistencia: atrasadas más viejas primero, después las de hoy. */
+  function urgentQueue() {
+    var late = (state.data.items || []).filter(function (it) {
+      return taskBucket(it) === 'late';
+    }).sort(sortByDue);
+    var today = (state.data.items || []).filter(function (it) {
+      return taskBucket(it) === 'today';
+    }).sort(sortByDue);
+    return late.concat(today);
+  }
+
+  function renderReminderBell() {
+    var bell = document.getElementById('reminderBell');
+    var countEl = document.getElementById('reminderBellCount');
+    if (!bell) return;
+    var queue = urgentQueue();
+    var late = queue.filter(function (it) { return taskBucket(it) === 'late'; }).length;
+    if (!queue.length) {
+      bell.hidden = true;
+      return;
+    }
+    bell.hidden = false;
+    bell.classList.toggle('foco-bell--alert', late > 0);
+    if (countEl) countEl.textContent = String(queue.length);
+    bell.title = queue.length + (queue.length === 1 ? ' tarea por resolver' : ' tareas por resolver');
+  }
+
+  function focusUrgentTask() {
+    switchPanel('tablero');
+    var q = document.getElementById('filterQ');
+    var condo = document.getElementById('filterCondo');
+    if (state.filters.q || state.filters.condoId) {
+      if (q) q.value = '';
+      if (condo) condo.value = '';
+      state.filters.q = '';
+      state.filters.condoId = '';
+      renderTaskBoard();
+    }
+    var first = urgentQueue()[0];
+    var card = first
+      ? document.querySelector('.task-card[data-id="' + first.id + '"]')
+      : document.getElementById('listLate');
+    if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   function renderTaskCard(it) {
@@ -632,9 +683,6 @@
       : '';
     var colorStyle = color ? ' style="--condo-color:' + escapeHtml(color) + '"' : '';
     var done = it.status === 'hecho';
-    var closed = done && it.doneAt
-      ? '<span>Hecha ' + escapeHtml(formatDateLabel(String(it.doneAt).slice(0, 10))) + '</span>'
-      : '';
     return (
       '<article class="task-card' + (done ? ' task-card--done' : '') + '" data-id="' + escapeHtml(it.id) + '"' + colorStyle + '>' +
         '<div class="task-card__main">' +
@@ -646,7 +694,9 @@
           '<p class="task-card__meta">Fecha límite ' + escapeHtml(due) +
             (freq ? ' · ' + escapeHtml(freq) : '') +
           '</p>' +
-          (closed ? '<p class="task-card__meta">' + closed + '</p>' : '') +
+          (done && it.doneAt
+            ? '<p class="task-card__meta">Hecha ' + escapeHtml(formatDateLabel(crDateFromIso(it.doneAt))) + '</p>'
+            : '') +
           notes +
         '</div>' +
         '<div class="task-card__actions">' +
@@ -685,6 +735,79 @@
     fillTaskList('listToday', 'today', today, 'Nada para hoy.');
     fillTaskList('listPending', 'pending', pending, 'No hay pendientes con fecha futura.');
     fillTaskList('listDone', 'done', done, 'Todavía no hay tareas hechas.');
+    restoreFoldState();
+    renderReminderBanner();
+  }
+
+  var FOLD_KEY = 'exha_bitacora_folds';
+
+  function restoreFoldState() {
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem(FOLD_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+    ['todayGroup', 'pendingGroup', 'doneGroup'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      if (saved[id] === false) el.open = false;
+      else if (saved[id] === true) el.open = true;
+    });
+  }
+
+  function saveFoldState() {
+    var saved = {};
+    ['todayGroup', 'pendingGroup', 'doneGroup'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) saved[id] = !!el.open;
+    });
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify(saved)); } catch (e) { /* ignore */ }
+  }
+
+  function renderReminderBanner() {
+    var el = document.getElementById('reminderBanner');
+    if (!el) return;
+    var queue = urgentQueue();
+    var late = queue.filter(function (it) { return taskBucket(it) === 'late'; }).length;
+    var pendingPay = (state.data.cajaMovimientos || []).filter(function (m) { return !m.reembolsado; }).length;
+    renderReminderBell();
+    if (!queue.length && !pendingPay) {
+      el.hidden = true;
+      el.innerHTML = '';
+      document.title = 'Exha — Bitácora';
+      return;
+    }
+    el.hidden = false;
+    document.title = (late ? '(' + late + ') ' : '') + 'Exha — Bitácora';
+    if (queue.length) {
+      var first = queue[0];
+      var bucket = taskBucket(first);
+      var label = bucket === 'late' ? 'Resolver ahora' : 'Para hoy';
+      var extra = queue.length - 1;
+      el.innerHTML =
+        '<span class="reminder-banner__text"><strong>' + escapeHtml(label) + ':</strong> ' +
+          escapeHtml(first.title) + ' · ' + escapeHtml(condoName(first.condoId) || 'Sin condominio') +
+          (extra ? ' · <button type="button" class="reminder-banner__more" data-focus-urgent="1">y ' + extra + ' más</button>' : '') +
+        '</span>' +
+        '<button type="button" class="btn btn-primary btn-sm" data-done-item="' + escapeHtml(first.id) + '">Hecha</button>';
+      return;
+    }
+    el.innerHTML =
+      '<span class="reminder-banner__text"><strong>Caja:</strong> ' +
+        pendingPay + (pendingPay === 1 ? ' pago sin reembolso' : ' pagos sin reembolso') +
+      '</span>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-goto-caja="1">Ver Caja</button>';
+  }
+
+  function showUndoToast(itemId, spawnedId) {
+    state.lastDoneId = itemId;
+    state.lastSpawnedId = spawnedId || null;
+    var toast = document.getElementById('undoToast');
+    if (!toast) return;
+    toast.hidden = false;
+    if (state.undoTimer) clearTimeout(state.undoTimer);
+    state.undoTimer = setTimeout(function () {
+      toast.hidden = true;
+      state.lastDoneId = null;
+      state.lastSpawnedId = null;
+    }, 8000);
   }
 
   function syncFiltersFromUi() {
@@ -859,10 +982,12 @@
     var hastaEl = document.getElementById('cajaFilterHasta');
     var formaEl = document.getElementById('cajaFilterForma');
     var condoEl = document.getElementById('cajaFilterCondo');
+    var estadoEl = document.getElementById('cajaFilterEstado');
     state.cajaFilters.desde = desdeEl ? String(desdeEl.value || '') : '';
     state.cajaFilters.hasta = hastaEl ? String(hastaEl.value || '') : '';
     state.cajaFilters.formaPagoId = formaEl ? String(formaEl.value || '') : '';
     state.cajaFilters.condoId = condoEl ? String(condoEl.value || '') : '';
+    state.cajaFilters.estado = estadoEl ? String(estadoEl.value || '') : 'pendiente';
   }
 
   function fillCajaFilters() {
@@ -892,6 +1017,8 @@
       });
       state.cajaFilters.condoId = condoSel.value;
     }
+    var estadoSel = document.getElementById('cajaFilterEstado');
+    if (estadoSel && state.cajaFilters.estado != null) estadoSel.value = state.cajaFilters.estado;
   }
 
   function filteredCajaMovs() {
@@ -902,6 +1029,8 @@
       if (state.cajaFilters.hasta && f > state.cajaFilters.hasta) return false;
       if (state.cajaFilters.formaPagoId && m.formaPagoId !== state.cajaFilters.formaPagoId) return false;
       if (state.cajaFilters.condoId && m.condoId !== state.cajaFilters.condoId) return false;
+      if (state.cajaFilters.estado === 'pendiente' && m.reembolsado) return false;
+      if (state.cajaFilters.estado === 'reembolsado' && !m.reembolsado) return false;
       return true;
     });
   }
@@ -949,7 +1078,12 @@
     fillCajaFilters();
     var list = filteredCajaMovs();
     var egresos = 0;
-    list.forEach(function (m) {
+    (state.data.cajaMovimientos || []).forEach(function (m) {
+      if (m.reembolsado) return;
+      var f = String(m.fecha || '').slice(0, 10);
+      if (state.cajaFilters.desde && f < state.cajaFilters.desde) return;
+      if (state.cajaFilters.hasta && f > state.cajaFilters.hasta) return;
+      if (state.cajaFilters.condoId && m.condoId !== state.cajaFilters.condoId) return;
       egresos += Number(m.monto) || 0;
     });
     var egrEl = document.getElementById('cajaEgresos');
@@ -973,13 +1107,16 @@
         '<div class="caja-card caja-card--egreso"' + colorStyle + '>' +
           '<div class="caja-card__main">' +
             '<div class="caja-card__top">' +
-              '<span class="caja-card__tipo">Pago</span>' +
+              '<span class="caja-card__tipo">' + (m.reembolsado ? 'Reembolsado' : 'Pendiente') + '</span>' +
               '<strong class="caja-card__monto">' + formatColones(m.monto) + '</strong>' +
             '</div>' +
             (m.concepto ? '<p class="caja-card__concepto">' + escapeHtml(m.concepto) + '</p>' : '') +
             '<p class="caja-card__meta">' + escapeHtml(meta) + '</p>' +
           '</div>' +
           '<div class="caja-card__actions">' +
+            '<button type="button" class="btn btn-primary btn-sm" data-reembolso-caja="' + escapeHtml(m.id) + '">' +
+              (m.reembolsado ? 'Marcar pendiente' : 'Ya me pagaron') +
+            '</button>' +
             '<button type="button" class="btn btn-outline btn-sm" data-edit-caja="' + escapeHtml(m.id) + '">Editar</button>' +
             '<button type="button" class="btn btn-danger btn-sm" data-del-caja="' + escapeHtml(m.id) + '">Borrar</button>' +
           '</div>' +
@@ -1172,7 +1309,7 @@
           '<option value="">Elegí condominio</option>' +
           condoOpts + '</select></div>' +
       '</div>' +
-      '<div class="field"><label>Concepto <span class="field-optional">(opcional)</span></label><input type="text" id="mCajaConcepto" maxlength="200" value="' +
+        '<div class="field"><label>Concepto <span class="field-optional">(opcional)</span></label><input type="text" id="mCajaConcepto" maxlength="200" value="' +
         escapeHtml(mov ? (mov.concepto || '') : '') + '" placeholder="Ej. Compra de materiales" /></div>',
       { showDelete: !!mov }
     );
@@ -1196,7 +1333,8 @@
   }
 
   /** Modal de alta/edición: título + fecha + condo; notas y frecuencia opcionales. */
-  function openTaskModal(item) {
+  function openTaskModal(item, seed) {
+    seed = seed || {};
     if (!(state.data.condominios || []).length) {
       showApiError('Primero agregá un condominio en Mantenimientos');
       switchPanel('mantenimientos');
@@ -1207,10 +1345,12 @@
     var due = item && item.dueDate ? String(item.dueDate).slice(0, 10) : todayIsoDate();
     var freq = item ? normalizeFrequency(item.frequency) : '';
     var condoId = item && item.condoId ? item.condoId : (state.filters.condoId || '');
+    var titleVal = item ? item.title : (seed.title || '');
+    var bodyVal = item ? (item.body || '') : (seed.body || '');
     openModal(
       item ? 'Editar tarea' : 'Nueva tarea',
       '<div class="field"><label for="mTaskTitle">Título</label>' +
-        '<input type="text" id="mTaskTitle" maxlength="160" required value="' + escapeHtml(item ? item.title : '') + '" placeholder="Qué hay que hacer" /></div>' +
+        '<input type="text" id="mTaskTitle" maxlength="160" required value="' + escapeHtml(titleVal) + '" placeholder="Qué hay que hacer" /></div>' +
       '<div class="field"><label for="mTaskCondo">Condominio</label>' +
         '<select id="mTaskCondo" required><option value="">Elegí condominio</option>' + condoOptionsHtml(condoId) + '</select></div>' +
       '<div class="field"><label for="mTaskDue">Fecha límite</label>' +
@@ -1223,7 +1363,7 @@
           '<option value="monthly"' + (freq === 'monthly' ? ' selected' : '') + '>Mensual</option>' +
         '</select></div>' +
       '<div class="field"><label for="mTaskBody">Notas <span class="field-optional">(opcional)</span></label>' +
-        '<textarea id="mTaskBody" rows="3" placeholder="Detalle si hace falta…">' + escapeHtml(item ? (item.body || '') : '') + '</textarea></div>',
+        '<textarea id="mTaskBody" rows="3" placeholder="Detalle si hace falta…">' + escapeHtml(bodyVal) + '</textarea></div>',
       { showDelete: !!item, saveLabel: item ? 'Guardar' : 'Crear' }
     );
     var shortcuts = document.getElementById('mDateShortcuts');
@@ -1449,6 +1589,9 @@
     });
   });
 
+  var reminderBell = document.getElementById('reminderBell');
+  if (reminderBell) reminderBell.addEventListener('click', focusUrgentTask);
+
   var btnLogout = document.getElementById('btnLogout');
   if (btnLogout) {
     btnLogout.addEventListener('click', function () {
@@ -1499,6 +1642,7 @@
   var cajaFilterHasta = document.getElementById('cajaFilterHasta');
   var cajaFilterForma = document.getElementById('cajaFilterForma');
   var cajaFilterCondo = document.getElementById('cajaFilterCondo');
+  var cajaFilterEstado = document.getElementById('cajaFilterEstado');
   var cajaFilterClear = document.getElementById('cajaFilterClear');
   function onCajaFilterChange() {
     syncCajaFiltersFromDom();
@@ -1508,14 +1652,70 @@
   if (cajaFilterHasta) cajaFilterHasta.addEventListener('change', onCajaFilterChange);
   if (cajaFilterForma) cajaFilterForma.addEventListener('change', onCajaFilterChange);
   if (cajaFilterCondo) cajaFilterCondo.addEventListener('change', onCajaFilterChange);
+  if (cajaFilterEstado) cajaFilterEstado.addEventListener('change', onCajaFilterChange);
   if (cajaFilterClear) {
     cajaFilterClear.addEventListener('click', function () {
-      state.cajaFilters = { desde: '', hasta: '', formaPagoId: '', condoId: '' };
+      state.cajaFilters = { desde: '', hasta: '', formaPagoId: '', condoId: '', estado: 'pendiente' };
       if (cajaFilterDesde) cajaFilterDesde.value = '';
       if (cajaFilterHasta) cajaFilterHasta.value = '';
       if (cajaFilterForma) cajaFilterForma.value = '';
       if (cajaFilterCondo) cajaFilterCondo.value = '';
+      if (cajaFilterEstado) cajaFilterEstado.value = 'pendiente';
       renderCaja();
+    });
+  }
+
+  ['todayGroup', 'pendingGroup', 'doneGroup'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('toggle', saveFoldState);
+  });
+
+  var btnPasteWa = document.getElementById('btnPasteWa');
+  if (btnPasteWa) {
+    btnPasteWa.addEventListener('click', function () {
+      if (!navigator.clipboard || !navigator.clipboard.readText) {
+        showApiError('Este navegador no deja pegar solo. Copiá el mensaje y usá + Tarea.');
+        return;
+      }
+      navigator.clipboard.readText()
+        .then(function (text) {
+          var raw = String(text || '').trim();
+          if (!raw) {
+            showApiError('No hay texto copiado. Copiá el WhatsApp y volvé a intentar.');
+            return;
+          }
+          var first = raw.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean)[0] || raw;
+          openTaskModal(null, { title: first.slice(0, 160), body: raw });
+        })
+        .catch(function () {
+          showApiError('No se pudo leer el portapapeles. Pegá el texto en Notas.');
+        });
+    });
+  }
+
+  var btnUndoDone = document.getElementById('btnUndoDone');
+  if (btnUndoDone) {
+    btnUndoDone.addEventListener('click', function () {
+      var id = state.lastDoneId;
+      var spawnedId = state.lastSpawnedId;
+      if (!id) return;
+      var reopen = function () {
+        return focoApi('moveItem', { id: id, status: 'hoy' });
+      };
+      // Si la Hecha creó la siguiente periódica, Deshacer la quita para no duplicar.
+      var chain = spawnedId
+        ? focoApi('deleteItem', { id: spawnedId }).then(reopen)
+        : reopen();
+      chain
+        .then(function (res) {
+          applyData(res.data);
+          var toast = document.getElementById('undoToast');
+          if (toast) toast.hidden = true;
+          state.lastDoneId = null;
+          state.lastSpawnedId = null;
+          showApiError('');
+        })
+        .catch(function (err) { showApiError(err.message || 'No se pudo deshacer'); });
     });
   }
 
@@ -1547,10 +1747,23 @@
       return;
     }
 
+    if (t.getAttribute('data-focus-urgent')) {
+      focusUrgentTask();
+      return;
+    }
+    if (t.getAttribute('data-goto-caja')) {
+      switchPanel('caja');
+      return;
+    }
+
     var doneItem = t.getAttribute('data-done-item');
     if (doneItem) {
       focoApi('moveItem', { id: doneItem, status: 'hecho' })
-        .then(function (res) { applyData(res.data); showApiError(''); })
+        .then(function (res) {
+          applyData(res.data);
+          showApiError('');
+          showUndoToast(doneItem, res.spawned && res.spawned.id);
+        })
         .catch(function (err) { showApiError(err.message || 'No se pudo marcar hecha'); });
       return;
     }
@@ -1621,6 +1834,13 @@
       focoApi('deleteFormaPago', { id: delFp })
         .then(function (res) { applyData(res.data); showApiError(''); })
         .catch(function (err) { showApiError(err.message); });
+      return;
+    }
+    var reembolsoCaja = t.getAttribute('data-reembolso-caja');
+    if (reembolsoCaja) {
+      focoApi('setCajaReembolso', { id: reembolsoCaja })
+        .then(function (res) { applyData(res.data); showApiError(''); })
+        .catch(function (err) { showApiError(err.message || 'No se pudo actualizar el reembolso'); });
       return;
     }
     var editCaja = t.getAttribute('data-edit-caja');
@@ -1900,7 +2120,7 @@
           switchPanel('caja');
         })
         .catch(function (err) {
-          showModalError(err.message || 'No se pudo guardar el egreso');
+          showModalError(err.message || 'No se pudo guardar el pago');
         });
     }
   });
