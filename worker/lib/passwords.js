@@ -46,7 +46,7 @@ export function isValidEmail(email) {
 
 /**
  * Admin no opera módulos.
- * User: Contabilidad/Bitácora ON por defecto; Inventario opt-in.
+ * User: Contabilidad/Bitácora ON por defecto.
  */
 export function normalizeModules(raw, role) {
   if (role === 'admin') {
@@ -56,7 +56,8 @@ export function normalizeModules(raw, role) {
   return {
     contabilidad: m.contabilidad !== false,
     bitacora: m.bitacora !== false,
-    inventario: m.inventario === true,
+    // Módulo retirado: se ignora aunque el registro viejo lo traiga.
+    inventario: false,
   };
 }
 

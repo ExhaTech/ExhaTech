@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  // Sesión compartida con Hub / Bitácora / Inventario (legacy keys se migran).
+  // Sesión compartida con Hub / Bitácora (legacy keys se migran).
   var TOKEN_KEY = 'exha_session_token';
   var USER_KEY = 'exha_session_user';
   var LEGACY_TOKEN_KEYS = ['exha_budget_token', 'exha_bitacora_token'];

@@ -1,6 +1,6 @@
 /**
  * Reescrituras de URL pública → archivo estático (mismo mapa que server.js Node).
- * App host: app.exhatech.com (Hub + Contabilidad + Bitácora + Inventario).
+ * App host: app.exhatech.com (Hub + Contabilidad + Bitácora).
  */
 const PUBLIC_PATH_MAP = {
   '/': '/hub.html',
@@ -13,9 +13,6 @@ const PUBLIC_PATH_MAP = {
   '/bitacora': '/foco.html',
   '/bitacora.js': '/foco.js',
   '/bitacora.css': '/foco.css',
-  '/inventario': '/inventario.html',
-  '/inventario.js': '/inventario.js',
-  '/inventario.css': '/inventario.css',
   '/eh-mnt': '/contabilidad',
   '/foco': '/bitacora',
 };
@@ -37,10 +34,6 @@ export function resolvePublicPath(url) {
   if (pathname === '/hub.html') {
     return { redirect: '/' };
   }
-  if (pathname === '/inventario.html') {
-    return { redirect: '/inventario' };
-  }
-
   const mapped = PUBLIC_PATH_MAP[pathname];
   if (mapped) {
     if (mapped.startsWith('/') && !mapped.includes('.')) {

@@ -20,12 +20,6 @@
       href: '/bitacora',
       title: 'Bitácora',
       desc: 'Tablero, contactos y caja.'
-    },
-    {
-      id: 'inventario',
-      href: '/inventario',
-      title: 'Inventario',
-      desc: 'Productos, stock, compras y ventas.'
     }
   ];
 
@@ -164,7 +158,7 @@
       grid.innerHTML =
         '<div class="admin-card">' +
           '<h2 style="margin:0 0 6px">Administración</h2>' +
-          '<p class="panel-hint" style="margin:0">Como admin solo gestionás usuarios y permisos. No operás Contabilidad, Bitácora ni Inventario.</p>' +
+          '<p class="panel-hint" style="margin:0">Como admin solo gestionás usuarios y permisos. No operás Contabilidad ni Bitácora.</p>' +
         '</div>';
       if (empty) empty.hidden = true;
       return;
@@ -270,8 +264,7 @@
         ? '—'
         : [
             (u.modules && u.modules.contabilidad) ? 'Conta' : null,
-            (u.modules && u.modules.bitacora) ? 'Bitácora' : null,
-            (u.modules && u.modules.inventario) ? 'Inventario' : null
+            (u.modules && u.modules.bitacora) ? 'Bitácora' : null
           ].filter(Boolean).join(', ') || 'Ninguno';
       return '<tr>' +
         '<td data-label="Usuario"><strong>' + escapeHtml(u.username) + '</strong><div class="panel-hint" style="margin:0">' +
@@ -298,7 +291,7 @@
   function openUserModal(user) {
     var u = user || {};
     var isEdit = !!user;
-    var mods = u.modules || { contabilidad: true, bitacora: true, inventario: false };
+    var mods = u.modules || { contabilidad: true, bitacora: true };
     var isAdminRole = u.role === 'admin';
     openModal(
       isEdit ? 'Editar usuario' : 'Nuevo usuario',
@@ -312,8 +305,7 @@
       '<div class="field" id="mModulesWrap">' +
         '<label>Módulos</label>' +
         '<label class="check-inline"><input type="checkbox" id="mModConta"' + (mods.contabilidad !== false ? ' checked' : '') + '> Contabilidad</label> ' +
-        '<label class="check-inline"><input type="checkbox" id="mModFoco"' + (mods.bitacora !== false ? ' checked' : '') + '> Bitácora</label> ' +
-        '<label class="check-inline"><input type="checkbox" id="mModInv"' + (mods.inventario === true ? ' checked' : '') + '> Inventario</label>' +
+        '<label class="check-inline"><input type="checkbox" id="mModFoco"' + (mods.bitacora !== false ? ' checked' : '') + '> Bitácora</label>' +
       '</div>' +
       (isEdit
         ? '<p class="panel-hint">Logins: ' + (Number(u.loginCount) || 0) +
@@ -361,7 +353,7 @@
     var modules = {
       contabilidad: !!(document.getElementById('mModConta') && document.getElementById('mModConta').checked),
       bitacora: !!(document.getElementById('mModFoco') && document.getElementById('mModFoco').checked),
-      inventario: !!(document.getElementById('mModInv') && document.getElementById('mModInv').checked)
+      inventario: false
     };
     if (state.modalId) {
       var payload = {

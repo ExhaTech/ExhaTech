@@ -12,7 +12,8 @@ export const STATUSES = ['inbox', 'hoy', 'esperando', 'despues', 'hecho'];
 const CONDO_COLOR_PRESETS = [
   '#a8dadc', '#ffc8dd', '#bde0fe', '#caffbf', '#ffd6a5',
   '#e2cfea', '#f1c0e8', '#fdffb6', '#d0f4de', '#cddafd',
-  '#fde2e4',
+  '#fde2e4', '#ffc9b9', '#d8f3dc', '#e0c3fc', '#caf0f8',
+  '#ffe5d9',
 ];
 
 /** Orígenes iniciales (id estable para migrar source string legacy). */

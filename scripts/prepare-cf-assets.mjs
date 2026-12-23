@@ -1,5 +1,5 @@
 /**
- * Empaqueta Hub + Contabilidad + Bitácora + Inventario (+ assets de marca) en ./public
+ * Empaqueta Hub + Contabilidad + Bitácora (+ assets de marca) en ./public
  * para el Worker de app.exhatech.com.
  * No incluye el marketing (ese va a Pages vía prepare-pages.mjs).
  */
@@ -21,9 +21,6 @@ const FILES = [
   'foco.html',
   'foco.js',
   'foco.css',
-  'inventario.html',
-  'inventario.js',
-  'inventario.css',
   'favicon.ico',
 ];
 

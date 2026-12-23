@@ -38,7 +38,7 @@ export async function readJson(request) {
   }
 }
 
-/** Respuesta binaria (fotos Inventario, etc.). */
+/** Respuesta binaria. */
 export function bytes(data, status = 200, contentType = 'application/octet-stream', extraHeaders = {}) {
   return new Response(data, {
     status,

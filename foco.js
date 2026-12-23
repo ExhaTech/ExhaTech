@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  // Sesión compartida con Hub / Contabilidad / Inventario (legacy keys se migran).
+  // Sesión compartida con Hub / Contabilidad (legacy keys se migran).
   var TOKEN_KEY = 'exha_session_token';
   var USER_KEY = 'exha_session_user';
   var LEGACY_TOKEN_KEYS = ['exha_budget_token', 'exha_bitacora_token'];
@@ -54,11 +54,12 @@
     );
   }
 
-  /** Paleta pastel (hasta 11 condominios). */
+  /** Paleta pastel: 16 opciones para elegir color de condominio. */
   var CONDO_COLOR_PRESETS = [
     '#a8dadc', '#ffc8dd', '#bde0fe', '#caffbf', '#ffd6a5',
     '#e2cfea', '#f1c0e8', '#fdffb6', '#d0f4de', '#cddafd',
-    '#fde2e4'
+    '#fde2e4', '#ffc9b9', '#d8f3dc', '#e0c3fc', '#caf0f8',
+    '#ffe5d9'
   ];
 
   var state = {
@@ -1674,14 +1675,14 @@
   if (btnPasteWa) {
     btnPasteWa.addEventListener('click', function () {
       if (!navigator.clipboard || !navigator.clipboard.readText) {
-        showApiError('Este navegador no deja pegar solo. Copiá el mensaje y usá + Tarea.');
+        showApiError('Este navegador no deja pegar solo. Copiá el WhatsApp o el correo y usá + Tarea.');
         return;
       }
       navigator.clipboard.readText()
         .then(function (text) {
           var raw = String(text || '').trim();
           if (!raw) {
-            showApiError('No hay texto copiado. Copiá el WhatsApp y volvé a intentar.');
+            showApiError('No hay texto copiado. Copiá el WhatsApp o el correo y volvé a intentar.');
             return;
           }
           var first = raw.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean)[0] || raw;
