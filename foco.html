@@ -6,7 +6,7 @@
   <!-- Yurguen: Bitácora — no indexar -->
   <meta name="robots" content="noindex, nofollow" />
   <title>Exha — Bitácora</title>
-  <link rel="stylesheet" href="/bitacora.css?v=19" />
+  <link rel="stylesheet" href="/bitacora.css?v=20" />
 </head>
 <body>
   <section class="foco-login" id="focoLogin">
@@ -27,15 +27,14 @@
         <h1>Bitácora — <span id="userLabel"></span></h1>
       </div>
       <div class="foco-top-actions">
-        <span class="foco-badge" id="inboxBadge" title="En bandeja">0 bandeja</span>
+        <span class="foco-badge" id="overdueBadge" title="Tareas atrasadas">0 atrasadas</span>
         <a class="btn btn-ghost btn-sm" href="/">← Sistemas</a>
         <button type="button" class="btn btn-ghost btn-sm" id="btnLogout">Salir</button>
       </div>
     </header>
 
     <nav class="foco-nav" aria-label="Secciones">
-      <button type="button" data-panel="captura">Captura</button>
-      <button type="button" class="active" data-panel="tablero">Tablero</button>
+      <button type="button" class="active" data-panel="tablero">Tareas</button>
       <button type="button" data-panel="caja">Caja</button>
       <button type="button" data-panel="mantenimientos">Mantenimientos</button>
     </nav>
@@ -47,113 +46,60 @@
         <span class="ad-slot__hint">Slot Bitácora · superior (AdSense)</span>
       </div>
 
-      <section class="foco-panel" id="panel-captura">
-        <h2>Captura rápida</h2>
-        <p class="panel-hint">Pegá el correo, anotá la llamada o el mensaje. Cae en Bandeja; después lo movés en el tablero.</p>
-        <form id="captureForm" class="capture-form">
-          <div class="field">
-            <label for="capTitle">Título</label>
-            <input type="text" id="capTitle" required maxlength="160" placeholder="Ej. Fuga en torre B / Junta pide cotización" />
-          </div>
-          <div class="field-row">
-            <div class="field">
-              <label for="capSource">Origen</label>
-              <select id="capSource"></select>
-            </div>
-            <div class="field">
-              <label for="capCondo">Condominio</label>
-              <select id="capCondo">
-                <option value="">— Sin condominio —</option>
-              </select>
-            </div>
-          </div>
-          <div class="field">
-            <label for="capFrequency">Frecuencia <span class="field-optional">(opcional)</span></label>
-            <select id="capFrequency">
-              <option value="">Una vez</option>
-              <option value="weekly">Semanal</option>
-              <option value="monthly">Mensual</option>
-            </select>
-            <p class="panel-hint" style="margin:6px 0 0">Si es semanal/mensual, al marcarla Hecho se crea la siguiente con la fecha +7 días o +1 mes.</p>
-          </div>
-          <div class="field">
-            <label>Contactos</label>
-            <div id="capContacts" class="check-list"></div>
-          </div>
-          <div class="field">
-            <label for="capBody">Texto / notas</label>
-            <textarea id="capBody" rows="8" placeholder="Pegá acá el correo o lo que te dijeron…"></textarea>
-          </div>
-          <button type="submit" class="btn btn-primary" id="capSubmit">Guardar en bandeja</button>
-        </form>
-      </section>
-
       <section class="foco-panel active" id="panel-tablero">
         <div class="panel-head">
-          <h2>Tablero</h2>
+          <h2>Tareas</h2>
+          <button type="button" class="btn btn-primary btn-sm" id="btnNewTask">+ Tarea</button>
         </div>
+        <p class="panel-hint">Atrasadas primero. Un toque en Hecha y listo.</p>
         <div class="board-filters" id="boardFilters">
-          <input type="search" id="filterQ" placeholder="Buscar título o texto…" autocomplete="off" />
-          <select id="filterSource" aria-label="Filtrar por origen">
-            <option value="">Todos los orígenes</option>
-          </select>
+          <input type="search" id="filterQ" placeholder="Buscar título o nota…" autocomplete="off" />
           <select id="filterCondo" aria-label="Filtrar por condominio">
             <option value="">Todos los condominios</option>
           </select>
-          <label class="board-toggle" title="Colorea las tarjetas según el condominio">
-            <input type="checkbox" id="toggleCondoColors" checked />
-            <span>Colores de condo</span>
-          </label>
-          <button type="button" class="btn btn-outline btn-sm" id="filterClear">Limpiar filtros</button>
+          <button type="button" class="btn btn-outline btn-sm" id="filterClear">Limpiar</button>
         </div>
-        <div class="kanban" id="kanbanBoard" aria-label="Tablero de seguimiento">
-          <div class="kanban-col" data-status="inbox">
-            <header class="kanban-col__head">
-              <h3>Bandeja</h3>
-              <span class="kanban-col__count" data-count="inbox">0</span>
+        <div id="taskBoard" class="task-board">
+          <section class="task-group task-group--late" aria-labelledby="lateTitle">
+            <header class="task-group__head">
+              <h3 id="lateTitle">Atrasadas</h3>
+              <span class="task-group__count" data-count="late">0</span>
             </header>
-            <div class="kanban-col__cards" data-drop="inbox"></div>
-          </div>
-          <div class="kanban-col" data-status="hoy">
-            <header class="kanban-col__head">
-              <h3>Hoy</h3>
-              <span class="kanban-col__count" data-count="hoy">0</span>
+            <div class="task-list" id="listLate"></div>
+          </section>
+          <section class="task-group task-group--today" aria-labelledby="todayTitle">
+            <header class="task-group__head">
+              <h3 id="todayTitle">Hoy</h3>
+              <span class="task-group__count" data-count="today">0</span>
             </header>
-            <div class="kanban-col__cards" data-drop="hoy"></div>
-          </div>
-          <div class="kanban-col" data-status="esperando">
-            <header class="kanban-col__head">
-              <h3>Esperando</h3>
-              <span class="kanban-col__count" data-count="esperando">0</span>
+            <div class="task-list" id="listToday"></div>
+          </section>
+          <section class="task-group" aria-labelledby="pendingTitle">
+            <header class="task-group__head">
+              <h3 id="pendingTitle">Pendientes</h3>
+              <span class="task-group__count" data-count="pending">0</span>
             </header>
-            <div class="kanban-col__cards" data-drop="esperando"></div>
-          </div>
-          <div class="kanban-col" data-status="despues">
-            <header class="kanban-col__head">
-              <h3>Después</h3>
-              <span class="kanban-col__count" data-count="despues">0</span>
-            </header>
-            <div class="kanban-col__cards" data-drop="despues"></div>
-          </div>
-          <div class="kanban-col" data-status="hecho">
-            <header class="kanban-col__head">
-              <h3>Hecho</h3>
-              <span class="kanban-col__count" data-count="hecho">0</span>
-            </header>
-            <div class="kanban-col__cards" data-drop="hecho"></div>
-          </div>
+            <div class="task-list" id="listPending"></div>
+          </section>
+          <details class="task-group task-group--done" id="doneGroup">
+            <summary class="task-group__head">
+              <h3>Hechas</h3>
+              <span class="task-group__count" data-count="done">0</span>
+            </summary>
+            <div class="task-list" id="listDone"></div>
+          </details>
         </div>
       </section>
 
       <section class="foco-panel" id="panel-caja">
         <div class="panel-head">
-          <h2>Caja chica</h2>
-          <button type="button" class="btn btn-primary btn-sm" id="btnNewCajaMov">+ Egreso</button>
+          <h2>Caja</h2>
+          <button type="button" class="btn btn-primary btn-sm" id="btnNewCajaMov">+ Pago</button>
         </div>
-        <p class="panel-hint">Solo egresos. Las formas de pago se administran en Mantenimientos. Exportá por rango de fechas.</p>
+        <p class="panel-hint">Anotá lo que pagaste para que el condominio te lo reembolse. El condominio es obligatorio.</p>
         <div class="caja-summary" id="cajaSummary">
           <div class="caja-saldo caja-saldo--out">
-            <span class="caja-saldo__label">Total egresos (filtro)</span>
+            <span class="caja-saldo__label">Total a reembolsar (filtro)</span>
             <strong id="cajaEgresos">₡0</strong>
           </div>
         </div>
@@ -164,9 +110,6 @@
           <label class="caja-date-field">Hasta
             <input type="date" id="cajaFilterHasta" />
           </label>
-          <select id="cajaFilterForma" aria-label="Filtrar por forma de pago">
-            <option value="">Todas las formas de pago</option>
-          </select>
           <select id="cajaFilterCondo" aria-label="Filtrar por condominio">
             <option value="">Todos los condominios</option>
           </select>
@@ -180,11 +123,9 @@
         <div class="panel-head">
           <h2>Mantenimientos</h2>
         </div>
+        <p class="panel-hint" style="margin-top:0">Acá se agrega la información nueva: condominios y formas de pago.</p>
         <nav class="maint-tabs" aria-label="Catálogos">
           <button type="button" class="maint-tab active" data-maint="condominios">Condominios</button>
-          <button type="button" class="maint-tab" data-maint="origenes">Orígenes</button>
-          <button type="button" class="maint-tab" data-maint="roles">Roles</button>
-          <button type="button" class="maint-tab" data-maint="contactos">Contactos</button>
           <button type="button" class="maint-tab" data-maint="formasPago">Formas de pago</button>
         </nav>
 
@@ -193,32 +134,8 @@
             <h3>Condominios <span class="panel-count" id="condoCount"></span></h3>
             <button type="button" class="btn btn-primary btn-sm" id="btnNewCondo">+ Condominio</button>
           </div>
-          <p class="panel-hint" style="margin-top:0">Máximo 11. Colores pastel para distinguirlos en el tablero.</p>
+          <p class="panel-hint" style="margin-top:0">Máximo 11. Cada uno tiene un color para reconocerlo de un vistazo.</p>
           <div id="listCondos" class="condo-list"></div>
-        </div>
-
-        <div class="maint-section" id="maint-origenes">
-          <div class="panel-head">
-            <h3>Orígenes</h3>
-            <button type="button" class="btn btn-primary btn-sm" id="btnNewOrigen">+ Origen</button>
-          </div>
-          <div id="listOrigenes" class="condo-list"></div>
-        </div>
-
-        <div class="maint-section" id="maint-roles">
-          <div class="panel-head">
-            <h3>Roles</h3>
-            <button type="button" class="btn btn-primary btn-sm" id="btnNewRole">+ Rol</button>
-          </div>
-          <div id="listRoles" class="condo-list"></div>
-        </div>
-
-        <div class="maint-section" id="maint-contactos">
-          <div class="panel-head">
-            <h3>Contactos</h3>
-            <button type="button" class="btn btn-primary btn-sm" id="btnNewContact">+ Contacto</button>
-          </div>
-          <div id="listContacts" class="condo-list"></div>
         </div>
 
         <div class="maint-section" id="maint-formasPago">
@@ -260,6 +177,8 @@
     </div>
   </div>
 
-  <script src="/bitacora.js?v=19"></script>
+  <button type="button" class="fab-task" id="fabNewTask" hidden>+ Tarea</button>
+
+  <script src="/bitacora.js?v=20"></script>
 </body>
 </html>

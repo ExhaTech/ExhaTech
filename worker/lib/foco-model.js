@@ -8,6 +8,13 @@ export const HECHO_KEEP_DAYS = 30;
 
 export const STATUSES = ['inbox', 'hoy', 'esperando', 'despues', 'hecho'];
 
+/** Paleta pastel para diferenciar condominios en las listas. */
+const CONDO_COLOR_PRESETS = [
+  '#a8dadc', '#ffc8dd', '#bde0fe', '#caffbf', '#ffd6a5',
+  '#e2cfea', '#f1c0e8', '#fdffb6', '#d0f4de', '#cddafd',
+  '#fde2e4',
+];
+
 /** Orígenes iniciales (id estable para migrar source string legacy). */
 export const DEFAULT_ORIGENES = [
   { id: 'src_correo', key: 'correo', name: 'Correo' },
@@ -120,7 +127,8 @@ function spawnRecurringFrom(data, item, baseDue) {
     body: item.body || '',
     condoId: item.condoId || null,
     contactIds: Array.isArray(item.contactIds) ? item.contactIds.slice() : [],
-    status: next === today ? 'hoy' : 'despues',
+    // Fecha vencida o de hoy queda en Hoy; la lista de Atrasadas se deriva de dueDate.
+    status: next <= today ? 'hoy' : 'despues',
     nextActions: normalizeNextActions(
       (item.nextActions || []).map((a) => (a && a.text ? a.text : '')).filter(Boolean)
     ),
@@ -468,8 +476,13 @@ export function applyBoardRules(data) {
   let changed = false;
 
   data.items.forEach((it) => {
-    if (it.status === 'despues' && it.dueDate && String(it.dueDate).slice(0, 10) === today) {
-      it.status = 'hoy';
+    if (it.status === 'hecho') return;
+    const due = it.dueDate ? String(it.dueDate).slice(0, 10) : '';
+    if (!due) return;
+    // Fecha límite de hoy o pasada → Hoy (atrasadas se muestran por dueDate < hoy).
+    const nextStatus = due <= today ? 'hoy' : 'despues';
+    if (it.status !== nextStatus && it.status !== 'esperando') {
+      it.status = nextStatus;
       it.updatedAt = nowIso();
       changed = true;
     }
@@ -502,11 +515,13 @@ export function saveCondoData(data, payload) {
     if (data.condominios.length >= MAX_CONDOMINIOS) {
       throw new Error('Máximo ' + MAX_CONDOMINIOS + ' condominios');
     }
+    const used = new Set(data.condominios.map((c) => c.color).filter(Boolean));
+    const preset = CONDO_COLOR_PRESETS.find((hex) => !used.has(hex)) || CONDO_COLOR_PRESETS[0];
     condo = {
       id: uid('condo'),
       name,
       notes: String(payload.notes || ''),
-      color: normalizeCondoColor(payload.color),
+      color: normalizeCondoColor(payload.color) || preset,
       sortOrder: data.condominios.length,
       createdAt: nowIso(),
       updatedAt: nowIso(),
@@ -604,7 +619,8 @@ export function saveCajaMovData(data, payload) {
     throw new Error('Forma de pago no encontrada');
   }
   let condoId = payload.condoId || null;
-  if (condoId && !data.condominios.some((c) => c.id === condoId)) {
+  if (!condoId) throw new Error('Condominio obligatorio');
+  if (!data.condominios.some((c) => c.id === condoId)) {
     throw new Error('Condominio no encontrado');
   }
   const fecha = payload.fecha ? String(payload.fecha).slice(0, 10) : todayIsoDate();
@@ -859,11 +875,21 @@ function resolveContactIds(data, payload) {
   return ids;
 }
 
+/** Status abierto según fecha límite: hoy/pasado = hoy; futuro = despues. */
+function openStatusForDue(dueDate) {
+  const due = String(dueDate || '').slice(0, 10);
+  if (!due) return 'hoy';
+  return due <= todayIsoDate() ? 'hoy' : 'despues';
+}
+
 export function createItemData(data, payload) {
   const title = String(payload.title || '').trim();
   if (!title) throw new Error('Título obligatorio');
+  const dueDate = payload.dueDate ? String(payload.dueDate).slice(0, 10) : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) throw new Error('Fecha límite obligatoria');
   const condoId = payload.condoId || null;
-  if (condoId && !data.condominios.some((c) => c.id === condoId)) {
+  if (!condoId) throw new Error('Condominio obligatorio');
+  if (!data.condominios.some((c) => c.id === condoId)) {
     throw new Error('Condominio no encontrado');
   }
   const contactIds = resolveContactIds(data, payload) || [];
@@ -874,10 +900,10 @@ export function createItemData(data, payload) {
     body: String(payload.body || ''),
     condoId,
     contactIds,
-    status: 'inbox',
+    status: openStatusForDue(dueDate),
     nextActions: normalizeNextActions(payload.nextActions, payload.nextAction),
     waitFors: normalizeWaitFors(payload.waitFors, payload.waitFor),
-    dueDate: payload.dueDate ? String(payload.dueDate).slice(0, 10) : null,
+    dueDate,
     frequency: normalizeFrequency(payload.frequency),
     doneAt: null,
     createdAt: nowIso(),
@@ -901,23 +927,17 @@ export function updateItemData(data, payload) {
   applyNextActionsFromPayload(item, payload);
   applyWaitForsFromPayload(item, payload);
   if (payload.dueDate !== undefined && item.status !== 'hecho') {
-    item.dueDate = payload.dueDate ? String(payload.dueDate).slice(0, 10) : null;
-    // Fecha editable en Hoy/Después: futuro → Después; hoy o pasado → Hoy.
-    if (item.status === 'hoy' || item.status === 'despues') {
-      if (item.dueDate && item.dueDate > todayIsoDate()) {
-        item.status = 'despues';
-      } else if (item.dueDate) {
-        item.status = 'hoy';
-      } else if (item.status === 'despues') {
-        throw new Error('En Después, poné una fecha');
-      }
-    }
+    const dueDate = payload.dueDate ? String(payload.dueDate).slice(0, 10) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) throw new Error('Fecha límite obligatoria');
+    item.dueDate = dueDate;
+    item.status = openStatusForDue(dueDate);
   }
   if (payload.frequency !== undefined && item.status !== 'hecho') {
     item.frequency = normalizeFrequency(payload.frequency);
   }
   if (payload.condoId !== undefined) {
     const condoId = payload.condoId || null;
+    if (item.status !== 'hecho' && !condoId) throw new Error('Condominio obligatorio');
     if (condoId && !data.condominios.some((c) => c.id === condoId)) {
       throw new Error('Condominio no encontrado');
     }
@@ -977,12 +997,14 @@ export function moveItemData(data, payload) {
   if (status === 'hecho') {
     const baseForNext = prevDue || todayIsoDate();
     item.doneAt = nowIso();
-    item.dueDate = todayIsoDate();
+    // Conservar dueDate original para reabrir y para ver la fecha límite en Hechas.
     if (prevStatus !== 'hecho') {
       spawned = spawnRecurringFrom(data, item, baseForNext);
     }
   } else if (prevStatus === 'hecho' && status !== 'hecho') {
     item.doneAt = null;
+    item.status = openStatusForDue(item.dueDate);
+    status = item.status;
   }
 
   item.status = status;

@@ -231,19 +231,32 @@
 
   function itemMatchesFilters(it) {
     var f = state.filters;
-    if (f.source && it.source !== f.source) return false;
     if (f.condoId && it.condoId !== f.condoId) return false;
     if (f.q) {
       var q = f.q.toLowerCase();
-      var blob = [
-        it.title,
-        it.body,
-        itemActions(it).map(actionText).join(' '),
-        itemWaits(it).map(actionText).join(' ')
-      ].join(' ').toLowerCase();
+      var blob = [it.title, it.body, condoName(it.condoId)].join(' ').toLowerCase();
       if (blob.indexOf(q) === -1) return false;
     }
     return true;
+  }
+
+  /** Atrasada: no hecha y fecha límite anterior a hoy. Sin fecha también cuenta como atrasada. */
+  function taskBucket(it) {
+    if (it.status === 'hecho') return 'done';
+    var due = it.dueDate ? String(it.dueDate).slice(0, 10) : '';
+    var today = todayIsoDate();
+    if (!due || due < today) return 'late';
+    if (due === today) return 'today';
+    return 'pending';
+  }
+
+  function addDaysLocal(iso, days) {
+    var p = String(iso || todayIsoDate()).slice(0, 10).split('-').map(Number);
+    var d = new Date(p[0], p[1] - 1, p[2]);
+    d.setDate(d.getDate() + (Number(days) || 0));
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    return d.getFullYear() + '-' + m + '-' + day;
   }
 
   function renderChecklist(items, opts) {
@@ -343,6 +356,8 @@
     panels.forEach(function (p) {
       p.classList.toggle('active', p.id === 'panel-' + name);
     });
+    var fab = document.getElementById('fabNewTask');
+    if (fab) fab.hidden = name !== 'tablero';
   }
 
   function showLogin() {
@@ -597,121 +612,87 @@
   }
 
   function updateBadge() {
-    var n = itemsByStatus('inbox').length;
-    var el = document.getElementById('inboxBadge');
-    if (el) el.textContent = n + ' bandeja';
+    var n = (state.data.items || []).filter(function (it) {
+      return taskBucket(it) === 'late';
+    }).length;
+    var el = document.getElementById('overdueBadge');
+    if (el) {
+      el.textContent = n + (n === 1 ? ' atrasada' : ' atrasadas');
+      el.classList.toggle('foco-badge--alert', n > 0);
+    }
   }
 
-  function renderCard(it) {
-    var meta = [
-      '<span class="k-card__source">' + escapeHtml(origenName(it.source)) + '</span>'
-    ];
-    var cn = condoName(it.condoId);
+  function renderTaskCard(it) {
+    var cn = condoName(it.condoId) || 'Sin condominio';
     var color = condoColor(it.condoId);
-    if (cn) {
-      meta.push(
-        '<span class="k-card__condo">' +
-          (color
-            ? '<i class="k-card__condo-dot" style="background:' + escapeHtml(color) + '" aria-hidden="true"></i>'
-            : '') +
-          escapeHtml(cn) +
-        '</span>'
-      );
-    }
-    var cts = itemContactIds(it).map(contactName).filter(Boolean);
-    if (cts.length) meta.push('<span>' + escapeHtml(cts.join(', ')) + '</span>');
-
-    var actionHtml = renderChecklist(itemActions(it), {
-      list: 'nextActions',
-      itemId: it.id,
-      canToggle: it.status !== 'hecho',
-      className: 'k-card__actions'
-    });
-
-    var waits = itemWaits(it);
-    var waitHtml = waits.length
-      ? '<div class="k-card__waits"><span class="k-card__waits-label">Esperando</span>' +
-        renderChecklist(waits, {
-          list: 'waitFors',
-          itemId: it.id,
-          canToggle: it.status === 'esperando',
-          className: 'k-card__actions k-card__actions--wait'
-        }) +
-        '</div>'
+    var due = it.dueDate ? formatDateLabel(it.dueDate) : 'Sin fecha';
+    var freq = frequencyLabel(normalizeFrequency(it.frequency));
+    var notes = it.body
+      ? '<p class="task-card__notes">' + escapeHtml(it.body.length > 160 ? it.body.slice(0, 160) + '…' : it.body) + '</p>'
       : '';
-
-    var dateHtml = '';
-    if (it.status === 'hecho') {
-      dateHtml =
-        '<p class="k-card__date k-card__date--frozen">Cerrado: ' +
-        escapeHtml(formatDateLabel(it.dueDate || '')) +
-        '</p>';
-    } else if (it.status === 'hoy' || it.status === 'despues') {
-      dateHtml =
-        '<label class="k-card__date-edit">Para ' +
-        '<input type="date" class="k-card__date-input" data-due-item="' +
-        escapeHtml(it.id) +
-        '" value="' +
-        escapeHtml(it.dueDate || '') +
-        '" /></label>';
-    } else if (it.dueDate) {
-      dateHtml =
-        '<p class="k-card__date">Para: ' +
-        escapeHtml(formatDateLabel(it.dueDate)) +
-        '</p>';
-    }
-
-    var freqHtml = frequencySelectHtml(it.id, it.frequency, it.status !== 'hecho');
-
-    var bodyPreview = it.body
-      ? '<p class="k-card__body">' + escapeHtml(it.body.length > 140 ? it.body.slice(0, 140) + '…' : it.body) + '</p>'
+    var colorStyle = color ? ' style="--condo-color:' + escapeHtml(color) + '"' : '';
+    var done = it.status === 'hecho';
+    var closed = done && it.doneAt
+      ? '<span>Hecha ' + escapeHtml(formatDateLabel(String(it.doneAt).slice(0, 10))) + '</span>'
       : '';
-
-    var colorAttr = color ? ' data-condo-color="' + escapeHtml(color) + '" style="--condo-color:' + escapeHtml(color) + '"' : '';
-
     return (
-      '<article class="k-card' + (color ? ' k-card--condo-color' : '') + '" draggable="true" data-id="' +
-        escapeHtml(it.id) + '" data-status="' + escapeHtml(it.status) + '"' + colorAttr + '>' +
-        '<div class="k-card__meta">' + meta.join('') + '</div>' +
-        '<h4 class="k-card__title">' + escapeHtml(it.title) + '</h4>' +
-        actionHtml +
-        waitHtml +
-        dateHtml +
-        freqHtml +
-        bodyPreview +
-        '<div class="k-card__foot">' +
-          '<button type="button" class="btn btn-outline btn-sm" data-edit-contacts="' + escapeHtml(it.id) + '">Contactos</button>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-del-item="' + escapeHtml(it.id) + '">Eliminar</button>' +
+      '<article class="task-card' + (done ? ' task-card--done' : '') + '" data-id="' + escapeHtml(it.id) + '"' + colorStyle + '>' +
+        '<div class="task-card__main">' +
+          '<p class="task-card__condo">' +
+            (color ? '<i class="task-card__dot" style="background:' + escapeHtml(color) + '" aria-hidden="true"></i>' : '') +
+            escapeHtml(cn) +
+          '</p>' +
+          '<h4 class="task-card__title">' + escapeHtml(it.title) + '</h4>' +
+          '<p class="task-card__meta">Fecha límite ' + escapeHtml(due) +
+            (freq ? ' · ' + escapeHtml(freq) : '') +
+          '</p>' +
+          (closed ? '<p class="task-card__meta">' + closed + '</p>' : '') +
+          notes +
+        '</div>' +
+        '<div class="task-card__actions">' +
+          (done
+            ? '<button type="button" class="btn btn-outline btn-sm" data-reopen-item="' + escapeHtml(it.id) + '">Reabrir</button>'
+            : '<button type="button" class="btn btn-primary btn-sm" data-done-item="' + escapeHtml(it.id) + '">Hecha</button>') +
+          '<button type="button" class="btn btn-ghost btn-sm" data-edit-item="' + escapeHtml(it.id) + '">Editar</button>' +
         '</div>' +
       '</article>'
     );
   }
 
-  function renderKanban() {
-    syncCondoColorToggleUi();
-    COLUMNS.forEach(function (col) {
-      var zone = document.querySelector('[data-drop="' + col.status + '"]');
-      var countEl = document.querySelector('[data-count="' + col.status + '"]');
-      var list = itemsByStatus(col.status).filter(itemMatchesFilters);
-      if (countEl) countEl.textContent = String(list.length);
-      if (!zone) return;
-      if (!list.length) {
-        zone.innerHTML = '<p class="k-empty">Soltá acá</p>';
-      } else {
-        zone.innerHTML = list.map(renderCard).join('');
-      }
+  function fillTaskList(listId, countKey, items, emptyMsg) {
+    var el = document.getElementById(listId);
+    var countEl = document.querySelector('[data-count="' + countKey + '"]');
+    if (countEl) countEl.textContent = String(items.length);
+    if (!el) return;
+    el.innerHTML = items.length
+      ? items.map(renderTaskCard).join('')
+      : '<p class="task-empty">' + escapeHtml(emptyMsg) + '</p>';
+  }
+
+  function sortByDue(a, b) {
+    return String(a.dueDate || '').localeCompare(String(b.dueDate || ''));
+  }
+
+  function renderTaskBoard() {
+    var items = (state.data.items || []).filter(itemMatchesFilters);
+    var late = items.filter(function (it) { return taskBucket(it) === 'late'; }).sort(sortByDue);
+    var today = items.filter(function (it) { return taskBucket(it) === 'today'; }).sort(sortByDue);
+    var pending = items.filter(function (it) { return taskBucket(it) === 'pending'; }).sort(sortByDue);
+    var done = items.filter(function (it) { return taskBucket(it) === 'done'; }).sort(function (a, b) {
+      return String(b.doneAt || b.updatedAt || '').localeCompare(String(a.doneAt || a.updatedAt || ''));
     });
-    bindCardDrag();
+    fillTaskList('listLate', 'late', late, 'Nada atrasado.');
+    fillTaskList('listToday', 'today', today, 'Nada para hoy.');
+    fillTaskList('listPending', 'pending', pending, 'No hay pendientes con fecha futura.');
+    fillTaskList('listDone', 'done', done, 'Todavía no hay tareas hechas.');
   }
 
   function syncFiltersFromUi() {
     var q = document.getElementById('filterQ');
-    var src = document.getElementById('filterSource');
     var condo = document.getElementById('filterCondo');
     state.filters.q = q ? String(q.value || '').trim() : '';
-    state.filters.source = src ? String(src.value || '') : '';
     state.filters.condoId = condo ? String(condo.value || '') : '';
-    renderKanban();
+    renderTaskBoard();
   }
 
   function sortedCatalog(list) {
@@ -981,16 +962,18 @@
       return;
     }
     el.innerHTML = list.map(function (m) {
+      var color = condoColor(m.condoId);
       var meta = [
         formatDateLabel(m.fecha),
-        formaPagoName(m.formaPagoId),
-        condoName(m.condoId)
+        condoName(m.condoId) || 'Sin condominio',
+        formaPagoName(m.formaPagoId)
       ].filter(Boolean).join(' · ');
+      var colorStyle = color ? ' style="--condo-color:' + escapeHtml(color) + ';border-left-color:' + escapeHtml(color) + '"' : '';
       return (
-        '<div class="caja-card caja-card--egreso">' +
+        '<div class="caja-card caja-card--egreso"' + colorStyle + '>' +
           '<div class="caja-card__main">' +
             '<div class="caja-card__top">' +
-              '<span class="caja-card__tipo">Egreso</span>' +
+              '<span class="caja-card__tipo">Pago</span>' +
               '<strong class="caja-card__monto">' + formatColones(m.monto) + '</strong>' +
             '</div>' +
             (m.concepto ? '<p class="caja-card__concepto">' + escapeHtml(m.concepto) + '</p>' : '') +
@@ -1006,16 +989,10 @@
   }
 
   function renderAll() {
-    var prevContacts = readCheckedIds('capContacts', 'capContact');
-    fillSourceSelects();
     fillCondoSelects();
-    fillCapContacts(prevContacts);
     updateBadge();
-    renderKanban();
+    renderTaskBoard();
     renderCondos();
-    renderOrigenes();
-    renderRoles();
-    renderContacts();
     renderFormasPago();
     renderCaja();
   }
@@ -1061,13 +1038,12 @@
     openModal(
       condo ? 'Editar condominio' : 'Nuevo condominio',
       '<div class="field"><label>Nombre</label><input type="text" id="mCondoName" value="' + escapeHtml(condo ? condo.name : '') + '" required /></div>' +
-      '<div class="field"><label>Color en el tablero</label>' +
+      '<div class="field"><label>Color</label>' +
         '<div class="condo-color-row">' +
           '<input type="color" id="mCondoColor" value="' + escapeHtml(color || CONDO_COLOR_PRESETS[0]) + '" />' +
-          '<label class="check-inline"><input type="checkbox" id="mCondoColorClear"' + (color ? '' : ' checked') + ' /> Sin color</label>' +
         '</div>' +
         '<div class="color-presets" id="mCondoPresets">' + presets + '</div>' +
-        '<p class="field-hint">Se usa en el kanban si activás “Colores de condo”.</p>' +
+        '<p class="field-hint">El color aparece en cada tarea de este condominio.</p>' +
       '</div>' +
       '<div class="field"><label>Notas</label><textarea id="mCondoNotes" rows="3">' + escapeHtml(condo ? condo.notes : '') + '</textarea></div>',
       { showDelete: !!condo }
@@ -1163,6 +1139,11 @@
   }
 
   function openCajaMovModal(mov) {
+    if (!(state.data.condominios || []).length) {
+      showApiError('Primero agregá un condominio en Mantenimientos');
+      switchPanel('mantenimientos');
+      return;
+    }
     state.modalMode = 'cajaMov';
     state.modalId = mov ? mov.id : null;
     var formas = sortedCatalog(state.data.formasPago);
@@ -1176,7 +1157,7 @@
       return '<option value="' + escapeHtml(c.id) + '"' + sel + '>' + escapeHtml(c.name) + '</option>';
     }).join('');
     openModal(
-      mov ? 'Editar egreso' : 'Nuevo egreso',
+      mov ? 'Editar pago' : 'Nuevo pago',
       '<div class="field-row">' +
         '<div class="field"><label>Monto</label><input type="number" id="mCajaMonto" min="0.01" step="0.01" value="' +
           escapeHtml(mov ? String(mov.monto) : '') + '" required /></div>' +
@@ -1187,13 +1168,79 @@
         '<div class="field"><label>Forma de pago</label><select id="mCajaFormaPago">' +
           (fpOpts || '<option value="">— Sin formas —</option>') +
         '</select></div>' +
-        '<div class="field"><label>Condominio</label><select id="mCajaCondo"><option value="">—</option>' +
+        '<div class="field"><label>Condominio</label><select id="mCajaCondo" required>' +
+          '<option value="">Elegí condominio</option>' +
           condoOpts + '</select></div>' +
       '</div>' +
-      '<div class="field"><label>Concepto</label><input type="text" id="mCajaConcepto" maxlength="200" value="' +
+      '<div class="field"><label>Concepto <span class="field-optional">(opcional)</span></label><input type="text" id="mCajaConcepto" maxlength="200" value="' +
         escapeHtml(mov ? (mov.concepto || '') : '') + '" placeholder="Ej. Compra de materiales" /></div>',
       { showDelete: !!mov }
     );
+  }
+
+  function condoOptionsHtml(selectedId) {
+    return sortedCatalog(state.data.condominios).map(function (c) {
+      var sel = selectedId === c.id ? ' selected' : '';
+      return '<option value="' + escapeHtml(c.id) + '"' + sel + '>' + escapeHtml(c.name) + '</option>';
+    }).join('');
+  }
+
+  function dateShortcutsHtml() {
+    return (
+      '<div class="date-shortcuts" id="mDateShortcuts">' +
+        '<button type="button" class="btn btn-outline btn-sm" data-due-shortcut="0">Hoy</button>' +
+        '<button type="button" class="btn btn-outline btn-sm" data-due-shortcut="1">Mañana</button>' +
+        '<button type="button" class="btn btn-outline btn-sm" data-due-shortcut="7">+7 días</button>' +
+      '</div>'
+    );
+  }
+
+  /** Modal de alta/edición: título + fecha + condo; notas y frecuencia opcionales. */
+  function openTaskModal(item) {
+    if (!(state.data.condominios || []).length) {
+      showApiError('Primero agregá un condominio en Mantenimientos');
+      switchPanel('mantenimientos');
+      return;
+    }
+    state.modalMode = 'task';
+    state.modalId = item ? item.id : null;
+    var due = item && item.dueDate ? String(item.dueDate).slice(0, 10) : todayIsoDate();
+    var freq = item ? normalizeFrequency(item.frequency) : '';
+    var condoId = item && item.condoId ? item.condoId : (state.filters.condoId || '');
+    openModal(
+      item ? 'Editar tarea' : 'Nueva tarea',
+      '<div class="field"><label for="mTaskTitle">Título</label>' +
+        '<input type="text" id="mTaskTitle" maxlength="160" required value="' + escapeHtml(item ? item.title : '') + '" placeholder="Qué hay que hacer" /></div>' +
+      '<div class="field"><label for="mTaskCondo">Condominio</label>' +
+        '<select id="mTaskCondo" required><option value="">Elegí condominio</option>' + condoOptionsHtml(condoId) + '</select></div>' +
+      '<div class="field"><label for="mTaskDue">Fecha límite</label>' +
+        dateShortcutsHtml() +
+        '<input type="date" id="mTaskDue" required value="' + escapeHtml(due) + '" /></div>' +
+      '<div class="field"><label for="mTaskFreq">Frecuencia <span class="field-optional">(opcional)</span></label>' +
+        '<select id="mTaskFreq">' +
+          '<option value=""' + (freq ? '' : ' selected') + '>Una vez</option>' +
+          '<option value="weekly"' + (freq === 'weekly' ? ' selected' : '') + '>Semanal</option>' +
+          '<option value="monthly"' + (freq === 'monthly' ? ' selected' : '') + '>Mensual</option>' +
+        '</select></div>' +
+      '<div class="field"><label for="mTaskBody">Notas <span class="field-optional">(opcional)</span></label>' +
+        '<textarea id="mTaskBody" rows="3" placeholder="Detalle si hace falta…">' + escapeHtml(item ? (item.body || '') : '') + '</textarea></div>',
+      { showDelete: !!item, saveLabel: item ? 'Guardar' : 'Crear' }
+    );
+    var shortcuts = document.getElementById('mDateShortcuts');
+    var dueInput = document.getElementById('mTaskDue');
+    if (shortcuts && dueInput) {
+      shortcuts.addEventListener('click', function (e) {
+        var t = e.target;
+        if (!(t instanceof Element)) return;
+        var days = t.getAttribute('data-due-shortcut');
+        if (days == null) return;
+        dueInput.value = addDaysLocal(todayIsoDate(), Number(days));
+      });
+    }
+    setTimeout(function () {
+      var titleEl = document.getElementById('mTaskTitle');
+      if (titleEl) titleEl.focus();
+    }, 40);
   }
 
   function openItemContactsModal(item) {
@@ -1329,7 +1376,7 @@
       })
       .catch(function (err) {
         showApiError(err.message || 'No se pudo mover');
-        renderKanban();
+        renderTaskBoard();
       });
   }
 
@@ -1411,34 +1458,13 @@
     });
   }
 
-  var captureForm = document.getElementById('captureForm');
-  if (captureForm) {
-    captureForm.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var title = document.getElementById('capTitle').value.trim();
-      if (!title) return;
-      var capFreq = document.getElementById('capFrequency');
-      focoApi('createItem', {
-        title: title,
-        body: document.getElementById('capBody').value,
-        source: document.getElementById('capSource').value,
-        condoId: document.getElementById('capCondo').value || null,
-        contactIds: readCheckedIds('capContacts', 'capContact'),
-        frequency: capFreq ? normalizeFrequency(capFreq.value) || null : null
-      })
-        .then(function (res) {
-          applyData(res.data);
-          captureForm.reset();
-          fillCapContacts([]);
-          fillSourceSelects();
-          showApiError('');
-          switchPanel('tablero');
-        })
-        .catch(function (err) {
-          showApiError(err.message || 'No se pudo guardar');
-        });
-    });
+  function startNewTask() {
+    openTaskModal(null);
   }
+  var btnNewTask = document.getElementById('btnNewTask');
+  if (btnNewTask) btnNewTask.addEventListener('click', startNewTask);
+  var fabNewTask = document.getElementById('fabNewTask');
+  if (fabNewTask) fabNewTask.addEventListener('click', startNewTask);
 
   document.querySelectorAll('.maint-tab').forEach(function (btn) {
     btn.addEventListener('click', function () {
@@ -1494,86 +1520,17 @@
   }
 
   var filterQ = document.getElementById('filterQ');
-  var filterSource = document.getElementById('filterSource');
   var filterCondo = document.getElementById('filterCondo');
   var filterClear = document.getElementById('filterClear');
-  var toggleCondoColors = document.getElementById('toggleCondoColors');
   if (filterQ) filterQ.addEventListener('input', syncFiltersFromUi);
-  if (filterSource) filterSource.addEventListener('change', syncFiltersFromUi);
   if (filterCondo) filterCondo.addEventListener('change', syncFiltersFromUi);
   if (filterClear) {
     filterClear.addEventListener('click', function () {
       if (filterQ) filterQ.value = '';
-      if (filterSource) filterSource.value = '';
       if (filterCondo) filterCondo.value = '';
       syncFiltersFromUi();
     });
   }
-  if (toggleCondoColors) {
-    toggleCondoColors.addEventListener('change', function () {
-      saveCondoColorPref(toggleCondoColors.checked);
-      syncCondoColorToggleUi();
-      renderKanban();
-    });
-  }
-
-  document.querySelector('.foco-main').addEventListener('change', function (e) {
-    var t = e.target;
-    if (!(t instanceof Element)) return;
-    var dueItemId = t.getAttribute('data-due-item');
-    if (dueItemId) {
-      var dueVal = String(t.value || '').trim();
-      if (t.closest('[data-drop="despues"]') && !dueVal) {
-        showApiError('En Después, poné una fecha');
-        loadData();
-        return;
-      }
-      focoApi('updateItem', { id: dueItemId, dueDate: dueVal || null })
-        .then(function (res) {
-          applyData(res.data);
-          showApiError('');
-        })
-        .catch(function (err) {
-          showApiError(err.message || 'No se pudo actualizar la fecha');
-          loadData();
-        });
-      return;
-    }
-    var freqItemId = t.getAttribute('data-freq-item');
-    if (freqItemId) {
-      var freqVal = normalizeFrequency(t.value) || null;
-      focoApi('updateItem', { id: freqItemId, frequency: freqVal })
-        .then(function (res) {
-          applyData(res.data);
-          showApiError('');
-        })
-        .catch(function (err) {
-          showApiError(err.message || 'No se pudo actualizar la frecuencia');
-          loadData();
-        });
-      return;
-    }
-    var actionId = t.getAttribute('data-toggle-action');
-    var itemId = t.getAttribute('data-item-id');
-    var list = t.getAttribute('data-list') || 'nextActions';
-    if (actionId && itemId && t.classList.contains('k-card__action-check')) {
-      e.stopPropagation();
-      focoApi('toggleAction', {
-        id: itemId,
-        actionId: actionId,
-        list: list,
-        done: !!t.checked
-      })
-        .then(function (res) {
-          applyData(res.data);
-          showApiError('');
-        })
-        .catch(function (err) {
-          showApiError(err.message || 'No se pudo actualizar');
-          t.checked = !t.checked;
-        });
-    }
-  });
 
   document.querySelector('.foco-main').addEventListener('click', function (e) {
     var t = e.target;
@@ -1590,18 +1547,24 @@
       return;
     }
 
-    var editContacts = t.getAttribute('data-edit-contacts');
-    if (editContacts) {
-      var itemCt = findItem(editContacts);
-      if (itemCt) openItemContactsModal(itemCt);
+    var doneItem = t.getAttribute('data-done-item');
+    if (doneItem) {
+      focoApi('moveItem', { id: doneItem, status: 'hecho' })
+        .then(function (res) { applyData(res.data); showApiError(''); })
+        .catch(function (err) { showApiError(err.message || 'No se pudo marcar hecha'); });
       return;
     }
-    var delItem = t.getAttribute('data-del-item');
-    if (delItem) {
-      if (!confirm('¿Eliminar este ítem?')) return;
-      focoApi('deleteItem', { id: delItem })
+    var reopenItem = t.getAttribute('data-reopen-item');
+    if (reopenItem) {
+      focoApi('moveItem', { id: reopenItem, status: 'hoy' })
         .then(function (res) { applyData(res.data); showApiError(''); })
-        .catch(function (err) { showApiError(err.message); });
+        .catch(function (err) { showApiError(err.message || 'No se pudo reabrir'); });
+      return;
+    }
+    var editItem = t.getAttribute('data-edit-item');
+    if (editItem) {
+      var itemEdit = findItem(editItem);
+      if (itemEdit) openTaskModal(itemEdit);
       return;
     }
     var editCondo = t.getAttribute('data-edit-condo');
@@ -1691,16 +1654,59 @@
 
   modalCancel.addEventListener('click', function () {
     closeModal();
-    renderKanban();
+    renderTaskBoard();
   });
   modalBackdrop.addEventListener('click', function (e) {
     if (e.target === modalBackdrop) {
       closeModal();
-      renderKanban();
+      renderTaskBoard();
     }
   });
 
   modalSave.addEventListener('click', function () {
+    if (state.modalMode === 'task') {
+      var titleEl = document.getElementById('mTaskTitle');
+      var condoElTask = document.getElementById('mTaskCondo');
+      var dueElTask = document.getElementById('mTaskDue');
+      var freqElTask = document.getElementById('mTaskFreq');
+      var bodyElTask = document.getElementById('mTaskBody');
+      var title = titleEl ? String(titleEl.value || '').trim() : '';
+      var condoId = condoElTask ? String(condoElTask.value || '') : '';
+      var dueDate = dueElTask ? String(dueElTask.value || '').trim() : '';
+      if (!title) {
+        showModalError('Escribí el título');
+        return;
+      }
+      if (!condoId) {
+        showModalError('Elegí el condominio');
+        return;
+      }
+      if (!dueDate) {
+        showModalError('Poné la fecha límite');
+        return;
+      }
+      var taskPayload = {
+        title: title,
+        condoId: condoId,
+        dueDate: dueDate,
+        body: bodyElTask ? bodyElTask.value : '',
+        frequency: freqElTask ? (normalizeFrequency(freqElTask.value) || null) : null
+      };
+      var req = state.modalId
+        ? focoApi('updateItem', Object.assign({ id: state.modalId }, taskPayload))
+        : focoApi('createItem', taskPayload);
+      req
+        .then(function (res) {
+          applyData(res.data);
+          closeModal();
+          showApiError('');
+          switchPanel('tablero');
+        })
+        .catch(function (err) {
+          showModalError(err.message || 'No se pudo guardar la tarea');
+        });
+      return;
+    }
     if (state.modalMode === 'triage' && state.pendingMove) {
       var to = state.pendingMove.status;
       var actions = readChecklistInputs('mActionsList', 'm-action-input');
@@ -1754,10 +1760,7 @@
       if (!name) return;
       var clearColor = document.getElementById('mCondoColorClear');
       var colorEl = document.getElementById('mCondoColor');
-      var colorVal = '';
-      if (!(clearColor && clearColor.checked) && colorEl) {
-        colorVal = normalizeHexColor(colorEl.value);
-      }
+      var colorVal = colorEl ? normalizeHexColor(colorEl.value) : '';
       focoApi('saveCondo', {
         id: state.modalId || undefined,
         name: name,
@@ -1885,6 +1888,10 @@
         showModalError('Poné la fecha');
         return;
       }
+      if (!cajaPayload.condoId) {
+        showModalError('Elegí el condominio que te va a reembolsar');
+        return;
+      }
       focoApi('saveCajaMov', cajaPayload)
         .then(function (res) {
           applyData(res.data);
@@ -1957,13 +1964,18 @@
           closeModal();
         })
         .catch(function (err) { showModalError(err.message); });
+      return;
+    }
+    if (state.modalMode === 'task' && state.modalId) {
+      if (!confirm('¿Eliminar esta tarea?')) return;
+      focoApi('deleteItem', { id: state.modalId })
+        .then(function (res) {
+          applyData(res.data);
+          closeModal();
+        })
+        .catch(function (err) { showModalError(err.message); });
     }
   });
-
-  bindDropZones();
-
-  loadCondoColorPref();
-  syncCondoColorToggleUi();
 
   if (!getToken()) {
     rejectUnauthorized();
