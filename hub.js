@@ -130,14 +130,14 @@
     });
   }
 
-  function isAdminUser() {
-    return !!(state.user && state.user.role === 'admin');
-  }
-
   function userHasModule(name) {
-    if (!state.user || isAdminUser()) return false;
+    if (!state.user) return false;
     var m = state.user.modules || {};
     return !!m[name];
+  }
+
+  function isOwnerUser() {
+    return userHasModule('administracion');
   }
 
   function switchPanel(name) {
@@ -154,33 +154,43 @@
     var empty = document.getElementById('appsEmptyHint');
     if (!grid) return;
 
-    if (isAdminUser()) {
-      grid.innerHTML =
-        '<div class="admin-card">' +
-          '<h2 style="margin:0 0 6px">Administración</h2>' +
-          '<p class="panel-hint" style="margin:0">Como admin solo gestionás usuarios y permisos. No operás Contabilidad ni Bitácora.</p>' +
+    var cards = APPS.filter(function (app) { return userHasModule(app.id); });
+    var canAdmin = isOwnerUser();
+    // Administración siempre visible: el dueño la abre; los demás la ven bloqueada.
+    var adminCard = canAdmin
+      ? '<button type="button" class="hub-card hub-card--action" data-open-admin="1">' +
+          '<h2>Administración</h2>' +
+          '<p>Usuarios, módulos y permisos.</p>' +
+        '</button>'
+      : '<div class="hub-card hub-card--locked" aria-disabled="true" title="Solo yurguen_hernandez puede usar Administración">' +
+          '<h2>Administración</h2>' +
+          '<p>No se puede seleccionar.</p>' +
         '</div>';
-      if (empty) empty.hidden = true;
-      return;
+
+    if (!cards.length && !canAdmin) {
+      if (empty) empty.hidden = false;
+    } else if (empty) {
+      empty.hidden = true;
     }
 
-    var cards = APPS.filter(function (app) { return userHasModule(app.id); });
-    if (!cards.length) {
-      grid.innerHTML = '';
-      if (empty) empty.hidden = false;
-      return;
-    }
-    if (empty) empty.hidden = true;
     grid.innerHTML = cards.map(function (app) {
       return '<a class="hub-card" href="' + app.href + '">' +
         '<h2>' + escapeHtml(app.title) + '</h2>' +
         '<p>' + escapeHtml(app.desc) + '</p>' +
       '</a>';
-    }).join('');
+    }).join('') + adminCard;
+
+    var openAdmin = grid.querySelector('[data-open-admin]');
+    if (openAdmin) {
+      openAdmin.addEventListener('click', function () {
+        switchPanel('usuarios');
+        loadUsers();
+      });
+    }
   }
 
   function applyShellMode() {
-    var admin = isAdminUser();
+    var admin = isOwnerUser();
     var navUsers = document.getElementById('navUsuarios');
     var navApps = document.getElementById('navApps');
     if (navUsers) navUsers.hidden = !admin;
@@ -218,12 +228,7 @@
       }
     }
     renderApps();
-    if (isAdminUser()) {
-      switchPanel('usuarios');
-      loadUsers();
-    } else {
-      switchPanel('apps');
-    }
+    switchPanel('apps');
   }
 
   function openModal(title, bodyHtml, mode, id, canDelete) {
@@ -260,11 +265,10 @@
     tbody.innerHTML = state.users.map(function (u) {
       var st = u.active !== false ? 'Activo' : 'Inactivo';
       var badge = u.active !== false ? 'badge-paid' : 'badge-overdue';
-      var mods = u.role === 'admin'
-        ? '—'
-        : [
+      var mods = [
             (u.modules && u.modules.contabilidad) ? 'Conta' : null,
-            (u.modules && u.modules.bitacora) ? 'Bitácora' : null
+            (u.modules && u.modules.bitacora) ? 'Bitácora' : null,
+            (u.modules && u.modules.administracion) ? 'Administración' : null
           ].filter(Boolean).join(', ') || 'Ninguno';
       return '<tr>' +
         '<td data-label="Usuario"><strong>' + escapeHtml(u.username) + '</strong><div class="panel-hint" style="margin:0">' +
@@ -292,20 +296,18 @@
     var u = user || {};
     var isEdit = !!user;
     var mods = u.modules || { contabilidad: true, bitacora: true };
-    var isAdminRole = u.role === 'admin';
+    var isOwner = String(u.username || '').toLowerCase() === 'yurguen_hernandez';
     openModal(
       isEdit ? 'Editar usuario' : 'Nuevo usuario',
       '<div class="field"><label>Usuario *</label><input id="mUsername" value="' + escapeHtml(u.username || '') + '" ' + (isEdit ? 'disabled' : '') + '></div>' +
       '<div class="field"><label>Nombre</label><input id="mDisplayName" value="' + escapeHtml(u.displayName || '') + '"></div>' +
       '<div class="field"><label>Correo *</label><input id="mEmail" type="email" value="' + escapeHtml(u.email || '') + '"></div>' +
       '<div class="field"><label>WhatsApp</label><input id="mPhone" type="tel" value="' + escapeHtml(u.phone || '') + '" placeholder="+506…"></div>' +
-      '<div class="field"><label>Rol</label><select id="mRole">' +
-      '<option value="user"' + (!isAdminRole ? ' selected' : '') + '>Usuario</option>' +
-      '<option value="admin"' + (isAdminRole ? ' selected' : '') + '>Admin (solo gestión)</option></select></div>' +
       '<div class="field" id="mModulesWrap">' +
         '<label>Módulos</label>' +
         '<label class="check-inline"><input type="checkbox" id="mModConta"' + (mods.contabilidad !== false ? ' checked' : '') + '> Contabilidad</label> ' +
-        '<label class="check-inline"><input type="checkbox" id="mModFoco"' + (mods.bitacora !== false ? ' checked' : '') + '> Bitácora</label>' +
+        '<label class="check-inline"><input type="checkbox" id="mModFoco"' + (mods.bitacora !== false ? ' checked' : '') + '> Bitácora</label> ' +
+        '<label class="check-inline"><input type="checkbox" id="mModAdmin"' + (isOwner ? ' checked' : '') + ' disabled> Administración</label>' +
       '</div>' +
       (isEdit
         ? '<p class="panel-hint">Logins: ' + (Number(u.loginCount) || 0) +
@@ -313,19 +315,12 @@
           '</p>' +
           '<div class="field"><label>Contraseña nueva <small>(vacío = no cambiar)</small></label><input id="mPassword" type="password" autocomplete="new-password"></div>' +
           '<button type="button" class="btn btn-outline btn-sm" id="btnTempPass" style="margin-bottom:10px">Generar clave temporal</button>' +
-          '<div class="field"><label><input type="checkbox" id="mActive" ' + (u.active !== false ? 'checked' : '') + '> Activo</label></div>'
+          '<div class="field"><label><input type="checkbox" id="mActive" ' + (u.active !== false ? 'checked' : '') + (isOwner ? ' disabled' : '') + '> Activo</label></div>'
         : '<div class="field"><label>Contraseña *</label><input id="mPassword" type="password" autocomplete="new-password"></div>'),
       'user',
       u.id || null,
-      isEdit && !(state.user && state.user.id === u.id)
+      isEdit && !(state.user && state.user.id === u.id) && !isOwner
     );
-    var roleSel = document.getElementById('mRole');
-    var modsWrap = document.getElementById('mModulesWrap');
-    function syncModVisibility() {
-      if (modsWrap) modsWrap.style.display = roleSel && roleSel.value === 'admin' ? 'none' : '';
-    }
-    if (roleSel) roleSel.addEventListener('change', syncModVisibility);
-    syncModVisibility();
     var btnTemp = document.getElementById('btnTempPass');
     if (btnTemp && u.id) {
       btnTemp.addEventListener('click', function () {
@@ -348,12 +343,12 @@
     var displayName = document.getElementById('mDisplayName').value.trim();
     var email = document.getElementById('mEmail').value.trim();
     var phone = document.getElementById('mPhone').value.trim();
-    var role = document.getElementById('mRole').value;
     var password = document.getElementById('mPassword').value;
     var modules = {
       contabilidad: !!(document.getElementById('mModConta') && document.getElementById('mModConta').checked),
       bitacora: !!(document.getElementById('mModFoco') && document.getElementById('mModFoco').checked),
-      inventario: false
+      inventario: false,
+      administracion: String((document.getElementById('mUsername') && document.getElementById('mUsername').value) || '').trim().toLowerCase() === 'yurguen_hernandez'
     };
     if (state.modalId) {
       var payload = {
@@ -361,7 +356,7 @@
         displayName: displayName,
         email: email,
         phone: phone,
-        role: role,
+        role: 'user',
         modules: modules,
         active: document.getElementById('mActive').checked
       };
@@ -374,7 +369,7 @@
         alert('Usuario y contraseña (mín. 6) obligatorios.');
         return;
       }
-      if (role !== 'admin' && !email) {
+      if (!email) {
         alert('Correo obligatorio para usuarios.');
         return;
       }
@@ -384,7 +379,7 @@
         displayName: displayName || username,
         email: email,
         phone: phone,
-        role: role,
+        role: 'user',
         modules: modules,
         billingDayStart: 1
       })
@@ -512,7 +507,7 @@
     btn.addEventListener('click', function () {
       var panel = btn.getAttribute('data-panel');
       switchPanel(panel);
-      if (panel === 'usuarios' && isAdminUser()) loadUsers();
+      if (panel === 'usuarios' && isOwnerUser()) loadUsers();
       if (panel === 'apps') renderApps();
     });
   });

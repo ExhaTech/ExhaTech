@@ -44,26 +44,30 @@ export function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ''));
 }
 
+export const OWNER_USERNAME = 'yurguen_hernandez';
+
+export function isOwnerUsername(username) {
+  return String(username || '').trim().toLowerCase() === OWNER_USERNAME;
+}
+
 /**
- * Admin no opera módulos.
- * User: Contabilidad/Bitácora ON por defecto.
+ * Contabilidad/Bitácora ON por defecto.
+ * Administración solo para yurguen_hernandez.
  */
-export function normalizeModules(raw, role) {
-  if (role === 'admin') {
-    return { contabilidad: false, bitacora: false, inventario: false };
-  }
+export function normalizeModules(raw, role, username) {
   const m = raw && typeof raw === 'object' ? raw : {};
   return {
     contabilidad: m.contabilidad !== false,
     bitacora: m.bitacora !== false,
     // Módulo retirado: se ignora aunque el registro viejo lo traiga.
     inventario: false,
+    administracion: isOwnerUsername(username),
   };
 }
 
 export function publicUser(user) {
   if (!user) return null;
-  const role = user.role === 'admin' ? 'admin' : 'user';
+  const role = 'user';
   return {
     id: user.id,
     username: user.username,
@@ -71,7 +75,7 @@ export function publicUser(user) {
     role,
     active: user.active !== false && Number(user.active) !== 0,
     billingDayStart: Number(user.billingDayStart ?? user.billing_day_start) || 1,
-    modules: normalizeModules(user.modules, role),
+    modules: normalizeModules(user.modules, role, user.username),
     phone: user.phone || '',
     email: user.email || '',
     createdAt: user.createdAt || user.created_at || null,

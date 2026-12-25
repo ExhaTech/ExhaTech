@@ -18,6 +18,7 @@ import {
 import { loadBudget, saveBudget } from '../lib/budget-io.js';
 import {
   hashPassword,
+  isOwnerUsername,
   isValidEmail,
   normalizeEmail,
   normalizePhone,
@@ -120,12 +121,15 @@ export async function handleEhData(request, env, body) {
     const displayName = String(body.displayName || username).trim();
     const email = normalizeEmail(body.email);
     const phone = normalizePhone(body.phone);
-    const role = body.role === 'admin' ? 'admin' : 'user';
+    const role = 'user';
     const billingDayStart = billingDayStartOf(body.billingDayStart);
     if (!username || password.length < 6) {
       return json({ error: 'Usuario y contraseña (mín. 6) obligatorios' }, 400);
     }
-    if (role !== 'admin' && !isValidEmail(email)) {
+    if (username === 'admin') {
+      return json({ error: 'Ese nombre de usuario no está disponible' }, 400);
+    }
+    if (!isValidEmail(email)) {
       return json({ error: 'Correo válido obligatorio' }, 400);
     }
     if (email && !isValidEmail(email)) {
@@ -187,25 +191,16 @@ export async function handleEhData(request, env, body) {
       if (target.id === auth.ctx.user.id && body.active === false) {
         return json({ error: 'No podés desactivarte a vos mismo' }, 400);
       }
+      if (isOwnerUsername(target.username) && body.active === false) {
+        return json({ error: 'No se puede desactivar al usuario de administración' }, 400);
+      }
       changes.active = !!body.active;
     }
     if (body.billingDayStart != null) {
       changes.billingDayStart = billingDayStartOf(body.billingDayStart);
     }
-    if (body.role === 'admin' || body.role === 'user') {
-      if (target.id === auth.ctx.user.id && body.role !== 'admin') {
-        return json({ error: 'No podés quitarte el rol admin' }, 400);
-      }
-      changes.role = body.role;
-    }
-    const nextRole = changes.role || target.role;
-    if (nextRole === 'admin') {
-      changes.modules = {
-        contabilidad: false,
-        bitacora: false,
-        inventario: false,
-      };
-    } else if (body.modules != null) {
+    changes.role = 'user';
+    if (body.modules != null) {
       changes.modules = body.modules;
     }
     if (body.newPassword) {
@@ -230,6 +225,9 @@ export async function handleEhData(request, env, body) {
     const target = await findUserById(env, body.id);
     if (!target) {
       return json({ error: 'Usuario no encontrado' }, 404);
+    }
+    if (isOwnerUsername(target.username)) {
+      return json({ error: 'No se puede eliminar al usuario de administración' }, 400);
     }
     await deleteUserById(env, body.id);
     return json({ ok: true }, 200);

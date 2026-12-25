@@ -113,6 +113,22 @@ body {
   transform: translateY(-2px);
   border-color: var(--teal);
 }
+button.hub-card--action {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.hub-card--locked {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+  background: #f3f6f6;
+}
+.hub-card--locked:hover {
+  transform: none;
+  border-color: rgba(25, 114, 120, 0.16);
+}
 .hub-card h2 {
   margin: 0 0 6px;
   font-size: 1.15rem;

@@ -345,8 +345,7 @@
   }
 
   function userHasBitacora(user) {
-    if (!user || user.role === 'admin') return false;
-    if (!user.modules) return false;
+    if (!user || !user.modules) return false;
     return !!user.modules.bitacora;
   }
 
@@ -375,7 +374,7 @@
 
   function showShell() {
     if (!state.user) loadSessionUser();
-    if (!state.user || state.user.role === 'admin' || !userHasBitacora(state.user)) {
+    if (!state.user || !userHasBitacora(state.user)) {
       goHub();
       return;
     }
@@ -2210,7 +2209,7 @@
         }
         setSession(getToken(), res.user);
         showShell();
-        if (!(state.user && state.user.role !== 'admin' && userHasBitacora(state.user))) {
+        if (!(state.user && userHasBitacora(state.user))) {
           return;
         }
         switchPanel('tablero');

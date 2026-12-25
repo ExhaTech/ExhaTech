@@ -1,7 +1,7 @@
 /**
  * Yurguen: reset local de cuentas (desarrollo).
  * Uso: node scripts/reset-dev-users.js
- * Crea admin (solo gestión) + yurguen (user, ambos módulos). Borra budgets.
+ * Crea yurguen_hernandez (opera y administra). Borra budgets.
  */
 const fs = require('fs');
 const path = require('path');
@@ -27,11 +27,11 @@ function makeUser(opts) {
     id: usersAuth.uid(),
     username: opts.username,
     displayName: opts.displayName,
-    role: opts.role,
+    role: 'user',
     active: true,
     email: usersAuth.normalizeEmail(opts.email || ''),
     phone: usersAuth.normalizePhone(opts.phone || ''),
-    modules: usersAuth.normalizeModules(opts.modules, opts.role),
+    modules: usersAuth.normalizeModules(opts.modules, 'user', opts.username),
     billingDayStart: 1,
     passwordSalt: cred.salt,
     passwordHash: cred.hash,
@@ -42,19 +42,11 @@ function makeUser(opts) {
 
 wipeBudgets();
 const store = {
-  seedVersion: 5,
+  seedVersion: 6,
   users: [
     makeUser({
-      username: 'admin',
-      displayName: 'Admin',
-      role: 'admin',
-      password: 'Gunner00',
-      email: 'admin@exhatech.com',
-    }),
-    makeUser({
-      username: 'yurguen',
+      username: usersAuth.OWNER_USERNAME,
       displayName: 'Yurguen',
-      role: 'user',
       password: 'Gunner00',
       email: 'yurguen@exhatech.com',
       modules: { contabilidad: true, bitacora: true, inventario: false },
@@ -63,7 +55,6 @@ const store = {
 };
 fs.mkdirSync(path.dirname(USERS_FILE), { recursive: true });
 fs.writeFileSync(USERS_FILE, JSON.stringify(store, null, 2), 'utf8');
-console.log('OK — cuentas reseteadas (seed v5):');
-console.log('  admin   → solo gestión de usuarios en / / Gunner00');
-console.log('  user    → yurguen (Contabilidad+Bitácora) / Gunner00');
+console.log('OK — cuentas reseteadas (seed v6):');
+console.log('  yurguen_hernandez → Contabilidad + Bitácora + Administración / Gunner00');
 console.log('Budgets borrados.');

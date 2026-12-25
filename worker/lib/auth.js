@@ -3,7 +3,14 @@
  */
 import crypto from 'node:crypto';
 import { json } from './http.js';
-import { hashPassword, normalizeModules, publicUser, uid } from './passwords.js';
+import {
+  hashPassword,
+  isOwnerUsername,
+  normalizeModules,
+  OWNER_USERNAME,
+  publicUser,
+  uid,
+} from './passwords.js';
 
 export const SESSION_TTL = 14 * 24 * 60 * 60 * 1000;
 
@@ -21,7 +28,7 @@ function tokenHash(token) {
 
 export function mapUserRow(row) {
   if (!row) return null;
-  const role = row.role === 'admin' ? 'admin' : 'user';
+  const role = 'user';
   const modules = normalizeModules(
     row.modules
       || {
@@ -38,7 +45,8 @@ export function mapUserRow(row) {
           ? undefined
           : Number(row.module_inventario ?? row.moduleInventario) !== 0,
       },
-    role
+    role,
+    row.username
   );
   return {
     id: row.id,
@@ -71,6 +79,7 @@ function baseUserSelect() {
       module_contabilidad AS moduleContabilidad,
       module_bitacora AS moduleBitacora,
       module_inventario AS moduleInventario,
+      module_administracion AS moduleAdministracion,
       email,
       phone,
       created_at AS createdAt,
@@ -91,23 +100,28 @@ export async function maybeSeedAdmin(env) {
   if (total > 0) return false;
 
   // Seed opcional de primer arranque: si no hay usuarios y existe el secret,
-  // se crea `admin` una sola vez para permitir el primer login en Cloudflare.
+  // se crea el dueño yurguen_hernandez una sola vez.
   const cred = hashPassword(password);
   const now = nowIso();
   await env.DB.prepare(`
     INSERT OR IGNORE INTO users (
       id, username, display_name, role, active,
       password_salt, password_hash, billing_day_start,
+      module_contabilidad, module_bitacora, module_inventario, module_administracion,
       created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).bind(
     uid(),
-    'admin',
-    'Admin',
-    'admin',
+    OWNER_USERNAME,
+    'Yurguen',
+    'user',
     1,
     cred.salt,
     cred.hash,
+    1,
+    1,
+    1,
+    0,
     1,
     now,
     now
@@ -168,16 +182,16 @@ export async function listUsers(env) {
 
 export async function createUser(env, input) {
   const now = nowIso();
-  const role = input.role === 'admin' ? 'admin' : 'user';
-  const modules = normalizeModules(input.modules, role);
+  const role = 'user';
+  const modules = normalizeModules(input.modules, role, input.username);
   await env.DB.prepare(`
     INSERT INTO users (
       id, username, display_name, role, active,
       password_salt, password_hash, billing_day_start,
-      module_contabilidad, module_bitacora, module_inventario,
+      module_contabilidad, module_bitacora, module_inventario, module_administracion,
       email, phone,
       created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).bind(
     input.id,
     input.username,
@@ -190,6 +204,7 @@ export async function createUser(env, input) {
     modules.contabilidad ? 1 : 0,
     modules.bitacora ? 1 : 0,
     modules.inventario ? 1 : 0,
+    modules.administracion ? 1 : 0,
     String(input.email || ''),
     String(input.phone || ''),
     input.createdAt || now,
@@ -216,7 +231,7 @@ export async function updateUser(env, id, changes) {
   }
   if (changes.role != null) {
     sets.push('role = ?');
-    values.push(changes.role === 'admin' ? 'admin' : 'user');
+    values.push('user');
   }
   if (changes.active != null) {
     sets.push('active = ?');
@@ -235,21 +250,17 @@ export async function updateUser(env, id, changes) {
     values.push(String(changes.passwordHash));
   }
   if (changes.modules != null) {
-    const roleForMods = changes.role != null
-      ? (changes.role === 'admin' ? 'admin' : 'user')
-      : null;
-    // Si el rol no viene en este update, normalize con 'user' y el caller
-    // debe pasar modules solo para no-admin (eh-data lo garantiza).
-    const modules = normalizeModules(
-      changes.modules,
-      roleForMods === 'admin' ? 'admin' : 'user'
-    );
+    const current = await findUserById(env, id);
+    const username = (current && current.username) || changes.username || '';
+    const modules = normalizeModules(changes.modules, 'user', username);
     sets.push('module_contabilidad = ?');
     values.push(modules.contabilidad ? 1 : 0);
     sets.push('module_bitacora = ?');
     values.push(modules.bitacora ? 1 : 0);
     sets.push('module_inventario = ?');
     values.push(modules.inventario ? 1 : 0);
+    sets.push('module_administracion = ?');
+    values.push(modules.administracion ? 1 : 0);
   }
   if (!sets.length) {
     return findUserById(env, id);
@@ -309,6 +320,7 @@ export async function getAuth(request, env) {
       u.module_contabilidad AS moduleContabilidad,
       u.module_bitacora AS moduleBitacora,
       u.module_inventario AS moduleInventario,
+      u.module_administracion AS moduleAdministracion,
       u.email,
       u.phone,
       u.created_at AS createdAt,
@@ -366,35 +378,28 @@ export async function requireAuth(request, env) {
 export async function requireAdmin(request, env) {
   const auth = await requireAuth(request, env);
   if (auth.errorResponse) return auth;
-  if (auth.ctx.user.role !== 'admin') {
+  const user = auth.ctx.user;
+  if (!user || !user.modules || !user.modules.administracion) {
     return { ctx: null, errorResponse: json({ error: 'forbidden' }, 403) };
   }
   return auth;
 }
 
-/** Usuario con sesión + módulo activo (admin nunca opera módulos). */
+/** Usuario con sesión + módulo activo. */
 export async function requireModule(request, env, moduleName) {
   const auth = await requireAuth(request, env);
   if (auth.errorResponse) return auth;
   const user = auth.ctx.user;
-  if (user.role === 'admin') {
-    return {
-      ctx: null,
-      errorResponse: json({
-        error: 'El admin solo gestiona usuarios; no opera este módulo.',
-      }, 403),
-    };
-  }
   const mods = user.modules || {};
   if (!mods[moduleName]) {
     return {
       ctx: null,
       errorResponse: json({
-        error: 'No tenés acceso a este módulo. Pedile al admin que te lo active.',
+        error: 'No tenés acceso a este módulo. Pedile a Yurguen que te lo active.',
       }, 403),
     };
   }
   return auth;
 }
 
-export { publicUser };
+export { publicUser, isOwnerUsername, OWNER_USERNAME };

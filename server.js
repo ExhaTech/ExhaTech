@@ -68,30 +68,43 @@ function upsertDevUser(store, opts) {
   u.billingDayStart = 1;
   u.email = usersAuth.normalizeEmail(opts.email || '');
   u.phone = usersAuth.normalizePhone(opts.phone || '');
-  u.modules = usersAuth.normalizeModules(opts.modules, opts.role);
+  u.modules = usersAuth.normalizeModules(opts.modules, opts.role, opts.username);
   u.passwordSalt = cred.salt;
   u.passwordHash = cred.hash;
   usersAuth.normalizeUserRecord(u);
   return u;
 }
 
+/** Quita la cuenta admin suelta; el dueño queda con Administración fija. */
+function dropStandaloneAdmin(store) {
+  const users = store.users || [];
+  const hasOwner = users.some((u) => usersAuth.isOwnerUsername(u.username));
+  const admin = users.find(
+    (u) => String(u.username || '').trim().toLowerCase() === 'admin'
+  );
+  // Si el dueño no existe, la cuenta admin pasa a ser yurguen_hernandez.
+  if (admin && !hasOwner) {
+    admin.username = usersAuth.OWNER_USERNAME;
+    if (!admin.displayName || admin.displayName === 'Admin') {
+      admin.displayName = 'Yurguen';
+    }
+  }
+  store.users = users.filter(
+    (u) => String(u.username || '').trim().toLowerCase() !== 'admin'
+  );
+  (store.users || []).forEach(usersAuth.normalizeUserRecord);
+  return store;
+}
+
 function ensurePrimaryAdmin(store) {
-  // seed < 4: reset total (dev). seed 4→5: migra campos sin borrar cuentas.
-  if (store.seedVersion >= 5) {
-    (store.users || []).forEach(usersAuth.normalizeUserRecord);
-    return store;
+  // seed < 4: reset total (dev). seed 5→6: fusiona admin en yurguen_hernandez.
+  if (store.seedVersion >= 6) {
+    return dropStandaloneAdmin(store);
   }
   if ((store.seedVersion || 0) < 4) {
     store.users = [];
     upsertDevUser(store, {
-      username: 'admin',
-      displayName: 'Admin',
-      role: 'admin',
-      password: 'Gunner00',
-      email: 'admin@exhatech.com',
-    });
-    upsertDevUser(store, {
-      username: 'yurguen',
+      username: usersAuth.OWNER_USERNAME,
       displayName: 'Yurguen',
       role: 'user',
       password: 'Gunner00',
@@ -103,22 +116,12 @@ function ensurePrimaryAdmin(store) {
       reloadFocoStore().wipeAllToDefaults();
     } catch (_) { /* foco opcional en seed */ }
   }
-  (store.users || []).forEach((u) => {
-    usersAuth.normalizeUserRecord(u);
-    if (u.role === 'admin') {
-      u.modules = { contabilidad: false, bitacora: false, inventario: false };
-    } else if (!u.modules) {
-      u.modules = { contabilidad: true, bitacora: true, inventario: false };
-    } else {
-      // Migra registros viejos: inventario opt-in si no venía.
-      u.modules = usersAuth.normalizeModules(u.modules, u.role);
-    }
-  });
-  store.seedVersion = 5;
+  dropStandaloneAdmin(store);
+  store.seedVersion = 6;
   return store;
 }
 
-/** Al entrar el admin: limpia datos de users inactivos > 31 días (cuenta queda). */
+/** Al entrar el dueño: limpia datos de users inactivos > 31 días (cuenta queda). */
 function purgeInactiveUserData(store) {
   reloadBudgetStore();
   reloadFocoStore();
@@ -136,12 +139,8 @@ function purgeInactiveUserData(store) {
 function requireModuleUser(req, res, moduleName) {
   const ctx = requireAuth(req, res);
   if (!ctx) return null;
-  if (ctx.user.role === 'admin') {
-    send(res, 403, { error: 'El admin solo gestiona usuarios; no opera este módulo.' });
-    return null;
-  }
   if (!usersAuth.hasModule(ctx.user, moduleName)) {
-    send(res, 403, { error: 'No tenés acceso a este módulo. Pedile al admin que te lo active.' });
+    send(res, 403, { error: 'No tenés acceso a este módulo. Pedile a Yurguen que te lo active.' });
     return null;
   }
   return ctx;
@@ -160,10 +159,13 @@ function ensureUsersFile() {
     }
   }
   const before = store.seedVersion || 0;
+  const hadAdmin = (store.users || []).some(
+    (u) => String(u.username || '').trim().toLowerCase() === 'admin'
+  );
   store = ensurePrimaryAdmin(store);
-  if (!fs.existsSync(USERS_FILE) || before < 5) {
+  if (!fs.existsSync(USERS_FILE) || before < 6 || hadAdmin) {
     fs.writeFileSync(USERS_FILE, JSON.stringify(store, null, 2), 'utf8');
-    console.log('Yurguen: cuentas seed v5 — admin (gestión) + yurguen (user, ambos módulos)');
+    console.log('Yurguen: cuentas seed v6 — yurguen_hernandez opera y administra');
   }
 }
 
@@ -172,7 +174,7 @@ function loadUsersStore() {
   try {
     const raw = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
     if (!raw.users || !Array.isArray(raw.users)) return { users: [] };
-    (raw.users || []).forEach(usersAuth.normalizeUserRecord);
+    dropStandaloneAdmin(raw);
     return raw;
   } catch {
     return { users: [] };
@@ -258,7 +260,7 @@ function requireAuth(req, res) {
 function requireAdmin(req, res) {
   const ctx = requireAuth(req, res);
   if (!ctx) return null;
-  if (ctx.user.role !== 'admin') {
+  if (!usersAuth.hasModule(ctx.user, 'administracion')) {
     send(res, 403, { error: 'forbidden' });
     return null;
   }
@@ -312,7 +314,7 @@ const server = http.createServer(async (req, res) => {
         }
         usersAuth.touchLogin(user);
         let purged = [];
-        if (user.role === 'admin') {
+        if (usersAuth.hasModule(user, 'administracion')) {
           purged = purgeInactiveUserData(store);
         }
         saveUsersStore(store);
@@ -340,6 +342,10 @@ const server = http.createServer(async (req, res) => {
         }
         if (!usersAuth.isValidEmail(email)) {
           send(res, 400, { error: 'Correo válido obligatorio' });
+          return;
+        }
+        if (username === 'admin' || usersAuth.isOwnerUsername(username)) {
+          send(res, 400, { error: 'Ese nombre de usuario no está disponible' });
           return;
         }
         if (findUserByUsername(store, username)) {
@@ -440,7 +446,7 @@ const server = http.createServer(async (req, res) => {
         const username = String(body.username || '').trim().toLowerCase();
         const password = String(body.password || '');
         const displayName = String(body.displayName || username).trim();
-        const role = body.role === 'admin' ? 'admin' : 'user';
+        const role = 'user';
         const email = usersAuth.normalizeEmail(body.email);
         const phone = usersAuth.normalizePhone(body.phone);
         const billingDayStart = Math.min(28, Math.max(1, Number(body.billingDayStart) || 1));
@@ -448,7 +454,11 @@ const server = http.createServer(async (req, res) => {
           send(res, 400, { error: 'Usuario y contraseña (mín. 6) obligatorios' });
           return;
         }
-        if (role !== 'admin' && !usersAuth.isValidEmail(email)) {
+        if (username === 'admin') {
+          send(res, 400, { error: 'Ese nombre de usuario no está disponible' });
+          return;
+        }
+        if (!usersAuth.isValidEmail(email)) {
           send(res, 400, { error: 'Correo válido obligatorio para usuarios' });
           return;
         }
@@ -465,9 +475,7 @@ const server = http.createServer(async (req, res) => {
           active: true,
           email,
           phone,
-          modules: role === 'admin'
-            ? { contabilidad: false, bitacora: false, inventario: false }
-            : usersAuth.normalizeModules(body.modules, 'user'),
+          modules: usersAuth.normalizeModules(body.modules, 'user', username),
           billingDayStart,
           passwordSalt: cred.salt,
           passwordHash: cred.hash,
@@ -511,12 +519,16 @@ const server = http.createServer(async (req, res) => {
         if (body.phone != null) {
           target.phone = usersAuth.normalizePhone(body.phone);
         }
-        if (body.modules != null && target.role !== 'admin') {
-          target.modules = usersAuth.normalizeModules(body.modules, 'user');
+        if (body.modules != null) {
+          target.modules = usersAuth.normalizeModules(body.modules, 'user', target.username);
         }
         if (body.active != null) {
           if (target.id === ctx.user.id && body.active === false) {
             send(res, 400, { error: 'No podés desactivarte a vos mismo' });
+            return;
+          }
+          if (usersAuth.isOwnerUsername(target.username) && body.active === false) {
+            send(res, 400, { error: 'No se puede desactivar al usuario de administración' });
             return;
           }
           target.active = !!body.active;
@@ -524,17 +536,7 @@ const server = http.createServer(async (req, res) => {
         if (body.billingDayStart != null) {
           target.billingDayStart = Math.min(28, Math.max(1, Number(body.billingDayStart) || 1));
         }
-        if (body.role === 'admin' || body.role === 'user') {
-          if (target.id === ctx.user.id && body.role !== 'admin') {
-            send(res, 400, { error: 'No podés quitarte el rol admin' });
-            return;
-          }
-          target.role = body.role;
-          target.modules = usersAuth.normalizeModules(
-            body.modules != null ? body.modules : target.modules,
-            target.role
-          );
-        }
+        target.role = 'user';
         if (body.newPassword) {
           if (String(body.newPassword).length < 6) {
             send(res, 400, { error: 'Contraseña mínima 6 caracteres' });
@@ -560,10 +562,6 @@ const server = http.createServer(async (req, res) => {
           send(res, 404, { error: 'Usuario no encontrado' });
           return;
         }
-        if (target.role === 'admin') {
-          send(res, 400, { error: 'No se emite clave temporal a admins' });
-          return;
-        }
         const tempPassword = usersAuth.generateTempPassword();
         const cred = usersAuth.hashPassword(tempPassword);
         target.passwordSalt = cred.salt;
@@ -586,6 +584,11 @@ const server = http.createServer(async (req, res) => {
           send(res, 400, { error: 'No podés eliminarte a vos mismo' });
           return;
         }
+        const targetDel = findUserById(ctx.store, body.id);
+        if (targetDel && usersAuth.isOwnerUsername(targetDel.username)) {
+          send(res, 400, { error: 'No se puede eliminar al usuario de administración' });
+          return;
+        }
         const before = ctx.store.users.length;
         ctx.store.users = ctx.store.users.filter((u) => u.id !== body.id);
         if (ctx.store.users.length === before) {
@@ -604,10 +607,6 @@ const server = http.createServer(async (req, res) => {
       if (action === 'profile.update') {
         const ctx = requireAuth(req, res);
         if (!ctx) return;
-        if (ctx.user.role === 'admin') {
-          send(res, 403, { error: 'El admin no tiene cuenta operativa; solo gestiona usuarios.' });
-          return;
-        }
         let syncedPeriod = null;
         if (body.phone != null) {
           ctx.user.phone = usersAuth.normalizePhone(body.phone);
@@ -1688,6 +1687,6 @@ server.listen(PORT, () => {
   console.log(`Contabilidad → http://localhost:${PORT}/contabilidad`);
   console.log(`Bitácora → http://localhost:${PORT}/bitacora`);
   console.log('Yurguen: usuarios en data/users.local.json (hashes, no va a Git).');
-  console.log('Login → admin (admin) | yurguen (user) — clave Gunner00');
+  console.log('Login → yurguen_hernandez (opera y administra)');
   console.log('Check ciclo: inicio 22 desde 01/10 → fin', probe, probe === '2026-10-21' ? 'OK' : 'FALLÓ');
 });

@@ -579,12 +579,8 @@
     rejectUnauthorized();
   }
 
-  function isAdminUser() {
-    return !!(state.user && state.user.role === 'admin');
-  }
-
   function userHasModule(name) {
-    if (!state.user || isAdminUser()) return false;
+    if (!state.user) return false;
     var m = state.user.modules || {};
     return !!m[name];
   }
@@ -620,7 +616,7 @@
 
   function showShell() {
     if (!state.user) loadSessionUser();
-    if (isAdminUser() || !userHasModule('contabilidad')) {
+    if (!userHasModule('contabilidad')) {
       goHub();
       return;
     }
